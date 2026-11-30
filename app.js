@@ -64,7 +64,36 @@
     var i = staffIdx(name);
     return '<span class="chip ' + (i >= 0 ? "p" + (i % 6) : "") + '">' + esc(name) + '</span>';
   }
-  function logp(area, action, detail){ try { sb.from("portal_log").insert({ email: me.email, area: area, action: action, detail: String(detail || "").slice(0, 300) }).then(function(){}); } catch(e){} }
+  function logp(area, action, detail){ try { sb.from("portal_log").insert({ email: me.email, area: area, action: action, detail: String(detail || "").slice(0, 4000) }).then(function(){}); } catch(e){} }
+  // 상세 변경 이력: 바뀐 칸만 「필드: 이전 → 이후」로 남긴다(본문 HTML은 추가·삭제된 문단 요약)
+  var LOG_LBL_X = { target: "이름·대상", emp_id: "사번", join: "입사일", retire: "퇴사일", used: "사용 연차", carry: "이월·기타 미사용", comp: "미사용 보상휴가", first_year_used: "1년 미만 기간 사용", fy_month: "회계연도 시작 월", unpaid: "출근율 제외 기간", absent: "결근 기간", note: "비고",
+    group_date: "그룹사 전적일", utype: "사용자 유형", company: "회사", division: "부문", org: "사업부", hq: "본부", office: "실", team: "팀", part: "파트", position: "직책", site: "사업장", email: "회사 메일", email2: "개인 메일", status: "상태", last_day: "마지막 근로일", inactive: "퇴직·제외",
+    kind: "구분", role: "역할", scope: "담당 범위", source: "대상", event: "기준일", when: "보내는 시점", offset: "D±n일", day: "매월 발송일", mode: "발송 방식", tagq: "대상 조건", subject: "제목", rcpt_to: "받는 사람", rcpt_cc: "참조", enabled: "켜짐",
+    title: "제목", lead: "요약", body_html: "본문", detail_html: "세부 내용", question: "질문", answer: "답변", category: "분류", images: "첨부 이미지", start_date: "시작일", end_date: "종료일", repeat: "반복", repeat_until: "반복 종료", owner_name: "담당자", grp: "그룹", units: "담당 지정" };
+  function logLabels(defKey){ var o = Object.assign({}, LOG_LBL_X); var def = defKey && REC_DEF[defKey]; if (def) def.fields.forEach(function(f){ o[f[0]] = f[1]; }); return o; }
+  var LOG_SKIP = /^(list|result|mail|body|updated_at|updated_by|created_at|created_by|id|sort|roster_at|roster_status|retire_src|retire_at|inactive_at|case_id)$/;
+  function logV(v){ if (v == null || v === "" || v === false) return ""; if (v === true) return "예"; if (Array.isArray(v)) return v.map(function(z){ return z && typeof z === "object" ? (z.start ? z.start + "~" + (z.end || "") : z.name || z.target || JSON.stringify(z)) : z; }).join(", ");
+    if (typeof v === "object"){ var ks = Object.keys(v).filter(function(k){ return v[k] !== "" && v[k] != null && v[k] !== false && !(Array.isArray(v[k]) && !v[k].length); }); return ks.map(function(k){ return k + ":" + logV(v[k]); }).join(" "); } return String(v); }
+  function htmlParas(h){ if (!h) return []; var t = document.createElement("template"); t.innerHTML = h; var out = [];
+    $all("p,li,h1,h2,h3,h4,td,th,summary,blockquote,pre", t.content).forEach(function(el){ if (el.querySelector("p,li,td,table,ul,ol")) return; var s = el.textContent.replace(/\s+/g, " ").trim(); if (s) out.push(s); });
+    if (!out.length){ var s0 = t.content.textContent.replace(/\s+/g, " ").trim(); if (s0) out.push(s0); } return out; }
+  function paraDiff(a, b){ var ca = {}, cb = {}; a.forEach(function(s){ ca[s] = (ca[s] || 0) + 1; }); b.forEach(function(s){ cb[s] = (cb[s] || 0) + 1; });
+    var add = [], del = []; b.forEach(function(s){ if (ca[s] > 0) ca[s]--; else add.push(s); }); a.forEach(function(s){ if (cb[s] > 0) cb[s]--; else del.push(s); });
+    function cut(l){ return l.slice(0, 6).map(function(s){ return s.length > 120 ? s.slice(0, 120) + "…" : s; }); } return { add: cut(add), del: cut(del), na: add.length, nd: del.length }; }
+  function logChange(area, action, label, before, after, opts){
+    opts = opts || {}; before = before || {}; after = after || {}; var L = opts.labels || logLabels(opts.defKey), keys = {}, d = [], p = null;
+    (opts.keysFromAfter ? Object.keys(after) : Object.keys(before).concat(Object.keys(after))).forEach(function(k){ keys[k] = 1; });
+    Object.keys(keys).forEach(function(k){ if (LOG_SKIP.test(k)) return;
+      if (/_html$/.test(k)){ if (before[k] === undefined && action !== "add") { if (after[k] !== undefined) d.push([L[k] || k, "", "(수정)"]); return; } var pd = paraDiff(htmlParas(before[k]), htmlParas(after[k])); if (pd.na || pd.nd){ pd.k = L[k] || k; p = pd; } return; }
+      var a = logV(before[k]), b = logV(after[k]); if (a !== b) d.push([L[k] || k, a.slice(0, 200), b.slice(0, 200)]); });
+    logp(area, action, JSON.stringify({ t: label || "", d: d.slice(0, 40), p: p }));
+  }
+  var LOG_ACT = { add: "추가", edit: "수정", "delete": "삭제", perm: "권한 변경", detail: "세부 내용 수정", assign: "담당 지정", "export": "내려받기", "export-all": "전체 내려받기", roster: "인원 현황 업로드", "rule-add": "규칙 추가", "rule-edit": "규칙 수정", "rule-toggle": "규칙 켜기·끄기", order: "순서 변경", sync: "집계 반영", paste: "붙여넣기", password: "비밀번호 변경", month: "월 집계", mail: "메일", "version-add": "개정본 추가", "version-delete": "개정본 삭제", "person-add": "주소록 추가", "person-edit": "주소록 수정", "person-delete": "주소록 삭제" };
+  var LOG_AREA_X = { pages: "매뉴얼", org: "업무분장표", faq: "FAQ", calendar: "캘린더", admin: "권한 관리", home: "홈", worktypes: "근무형태" };
+  function logAreaName(a){ var hit = null; permKeys().forEach(function(g){ g.keys.forEach(function(k){ if (k[0] === a) hit = g.name === "홈" ? k[1] : g.name + " › " + k[1]; }); }); if (hit) return hit;
+    if (LOG_AREA_X[a]) return LOG_AREA_X[a]; var c = (typeof catById === "function") ? catById(String(a).split(".")[0]) : null; return c ? c.name : a; }
+  function logParse(l){ var o = { l: l, t: "", d: null, p: null }; var s = l.detail || "";
+    if (s.charAt(0) === "{" && s.indexOf('"t"') >= 0){ try { var j = JSON.parse(s); o.t = j.t || ""; o.d = j.d || []; o.p = j.p || null; } catch(e){ o.t = s; } } else o.t = s; return o; }
   function errMsg(r){ return (r && r.error && r.error.message) || "권한이 없거나 저장되지 않았습니다."; }
 
   /* ---------- modal ---------- */
@@ -761,7 +790,7 @@
       var upd = { detail_html: st.getHtml(), updated_by: me.email, updated_at: new Date().toISOString() };
       var x = await sb.from("portal_org").update(upd).eq("id", r.id).select("id");
       if (x.error || !x.data || !x.data.length){ alert("저장하지 못했습니다: " + errMsg(x)); return; }
-      Object.assign(r, upd); logp("org", "detail", r.title); closeModal(); toast("세부 내용을 저장했습니다."); renderOrg(); openOrg(r.id);
+      var odB = r.detail_html; Object.assign(r, upd); logChange("org", "detail", r.title, { detail_html: odB }, { detail_html: upd.detail_html }, { keysFromAfter: true }); closeModal(); toast("세부 내용을 저장했습니다."); renderOrg(); openOrg(r.id);
     };
   }
   function openOrgEdit(r){
@@ -792,10 +821,10 @@
         var same = S.org.filter(function(o){ return o.grp === rec.grp; });
         rec.sort = same.length ? Math.max.apply(null, same.map(function(o){ return o.sort; })) + 1 : (S.org.length ? Math.max.apply(null, S.org.map(function(o){ return o.sort; })) + 10 : 10);
         x = await sb.from("portal_org").insert(rec).select("*");
-      } else x = await sb.from("portal_org").update(rec).eq("id", r.id).select("*");
+      } else { var orgB = Object.assign({}, r); x = await sb.from("portal_org").update(rec).eq("id", r.id).select("*"); }
       if (x.error || !x.data || !x.data.length){ alert("저장하지 못했습니다: " + errMsg(x)); return; }
       if (isNew){ S.org.push(x.data[0]); S.org.sort(function(a, b){ return a.sort - b.sort; }); } else Object.assign(r, x.data[0]);
-      logp("org", isNew ? "add" : "edit", rec.title); closeModal(); toast("저장했습니다."); renderOrg(); if (!isNew) openOrg(r.id);
+      logChange("org", isNew ? "add" : "edit", rec.title, isNew ? {} : orgB, rec, { keysFromAfter: true }); closeModal(); toast("저장했습니다."); renderOrg(); if (!isNew) openOrg(r.id);
     });
   }
 
@@ -928,10 +957,10 @@
       e.preventDefault(); var fd = new FormData(e.target);
       var rec = { title: String(fd.get("title")).trim(), start_date: fd.get("start_date"), end_date: fd.get("end_date") || null, repeat: fd.get("repeat"), repeat_until: fd.get("repeat_until") || null, category: fd.get("category") || null, owner_name: fd.get("owner_name") || null, note: String(fd.get("note") || "").trim() || null };
       if (rec.end_date && rec.end_date < rec.start_date){ alert("종료일이 시작일보다 빠릅니다."); return; }
-      var x = isNew ? await sb.from("portal_events").insert(rec).select("*") : await sb.from("portal_events").update(rec).eq("id", ev.id).select("*");
+      var evB = isNew ? {} : Object.assign({}, ev), x = isNew ? await sb.from("portal_events").insert(rec).select("*") : await sb.from("portal_events").update(rec).eq("id", ev.id).select("*");
       if (x.error || !x.data || !x.data.length){ alert("저장하지 못했습니다: " + errMsg(x)); return; }
       if (isNew) S.events.push(x.data[0]); else Object.assign(ev, x.data[0]);
-      logp("calendar", isNew ? "add" : "edit", rec.title); closeModal(); toast("일정을 저장했습니다."); calRefresh();
+      logChange("calendar", isNew ? "add" : "edit", rec.title, evB, rec, { keysFromAfter: true }); closeModal(); toast("일정을 저장했습니다."); calRefresh();
     });
   }
 
@@ -1064,12 +1093,12 @@
         imgs.push({ path: path, name: a.file.name, size: a.file.size });
       }
       rec.images = imgs;
-      var x = isNew ? await sb.from("portal_faq").insert(rec).select("*") : await sb.from("portal_faq").update(rec).eq("id", f.id).select("*");
+      var fqB = isNew ? {} : Object.assign({}, f), x = isNew ? await sb.from("portal_faq").insert(rec).select("*") : await sb.from("portal_faq").update(rec).eq("id", f.id).select("*");
       if (x.error || !x.data || !x.data.length){ alert("저장하지 못했습니다: " + errMsg(x)); btn.disabled = false; btn.textContent = "저장"; return; }
       if (removed.length) sb.storage.from(BUCKET).remove(removed.map(function(r){ return r.path; })).then(function(){});
       added.forEach(function(a){ URL.revokeObjectURL(a.url); });
       if (isNew) S.faq.push(x.data[0]); else Object.assign(f, x.data[0]);
-      logp("faq", isNew ? "add" : "edit", rec.question); closeModal(); toast("FAQ를 저장했습니다."); after && after();
+      logChange("faq", isNew ? "add" : "edit", rec.question, fqB, rec, { keysFromAfter: true }); closeModal(); toast("FAQ를 저장했습니다."); after && after();
     });
   }
   async function signedUrls(list){
@@ -1511,10 +1540,11 @@
         var upd = { title: $("#edTitle").textContent.trim() || page.title, lead: $("#edLead").textContent.trim(), body_html: st.getHtml(), updated_by: me.email, updated_at: new Date().toISOString() };
         var x = await sb.from("portal_pages").update(upd).eq("id", page.id).select("id");
         if (x.error || !x.data || !x.data.length){ alert("저장하지 못했습니다: " + errMsg(x)); return; }
+        var pgB = { title: page.title, lead: page.lead, body_html: page.body_html };
         Object.assign(page, upd);
         var pos = getPos();
         if (pos.grp !== page.grp || (pos.parent || null) !== (page.parent || null) || pos.after !== cur.after){ if (!(await saveOrder(orderWith(pages, page.id, pos)))) return; }
-        logp("pages", "edit", page.title); manualEditing = false; window.__editDirty = false; toast("매뉴얼을 저장했습니다."); renderManual(c, key, page.id);
+        logChange("pages", "edit", page.title, pgB, { title: upd.title, lead: upd.lead, body_html: upd.body_html }, { keysFromAfter: true }); manualEditing = false; window.__editDirty = false; toast("매뉴얼을 저장했습니다."); renderManual(c, key, page.id);
       };
       if ($("#pgDel")) $("#pgDel").onclick = async function(){
         if (kids.length){ alert("하위 목차(" + kids.length + "개)가 있는 문서는 삭제할 수 없습니다. 하위 문서를 먼저 옮기거나 삭제하세요."); return; }
@@ -1606,7 +1636,9 @@
   function qLabel(q){ var m = /^(\d{4})-(\d)Q$/.exec(q || ""); return m ? m[1] + "년 " + m[2] + "분기" : q; }
   function quarterOf(y, mo){ return y + "-" + (Math.floor((mo - 1) / 3) + 1) + "Q"; }
   function hm(h){ var t = Math.round((+h || 0) * 60), s = t < 0 ? "-" : ""; t = Math.abs(t); return s + Math.floor(t / 60) + "시간 " + (t % 60) + "분"; }
-  function wtStatus(d){ var t = todayStr(); if (d.prior) return "입사 전"; if (d.ended) return "종료"; if (d.end && d.end < t) return "종료"; if (d.start && d.start > t) return "예정"; return "적용 중"; }
+  function exEnd(d){ if (d.end || d.list !== "exception") return d.end || ""; var s = [d.content, d.tags].join(" "), m = /(\d{4})[.\-\/]\s?(\d{1,2})[.\-\/]\s?(\d{1,2})\.?\s*[~∼～\-–]\s*(?:(\d{4})[.\-\/]\s?)?(\d{1,2})[.\-\/]\s?(\d{1,2})/.exec(s);
+    if (!m) return ""; var y = m[4] || m[1], e = y + "-" + pad(+m[5]) + "-" + pad(+m[6]); if (!m[4] && e < m[1] + "-" + pad(+m[2]) + "-" + pad(+m[3])) e = (+y + 1) + e.slice(4); return e; }
+  function wtStatus(d){ var t = todayStr(), en = exEnd(d); if (d.prior) return "입사 전"; if (d.ended) return "종료"; if (en && en < t) return "종료"; if (d.start && d.start > t) return "예정"; return "적용 중"; }
   function linkify(s){ if (!s) return ""; s = String(s); return /^https?:\/\//.test(s) ? '<a href="' + esc(s) + '" target="_blank" rel="noopener">문서 열기 ↗</a>' : esc(s); }
   async function loadRecs(cat, menu){
     var key = cat + "." + menu;
@@ -1623,7 +1655,7 @@
         ["content", "세부 내용", "textarea"]] },
     exceptions: { menu: "worktypes", list: "exception", title: "예외 이력", noun: "예외 이력",
       fields: [["type", "구분", "select", ["새벽·야간근무", "시간외근로 예외", "근무결과신청 예외", "재택·외근", "기타"]], ["target", "대상(성명·조직)", "text"], ["org", "소속", "text"], ["team", "팀", "text"],
-        ["start", "적용일", "date"], ["end", "종료일", "date"], ["tags", "태그", "text", "쉼표로 구분"], ["basis", "요청자·근거", "text"], ["content", "세부 내용", "textarea"]] },
+        ["start", "적용일(시작)", "date"], ["end", "적용 종료일(기간이면 입력 · 지나면 자동 종료)", "date"], ["tags", "태그", "text", "쉼표로 구분"], ["basis", "요청자·근거", "text"], ["content", "세부 내용", "textarea"]] },
     violations: { menu: "violations", title: "조치 대상", noun: "조치 대상",
       fields: [["quarter", "분기", "text", "예: 2026-3Q"], ["name", "성명", "text"], ["dept", "소속", "text"], ["rank", "구분", "select", ["팀원", "팀장", "실장 이상"]], ["email", "이메일", "text"],
         ["late", "지각(회)", "number"], ["short_h", "미달(시간)", "number"], ["missing", "출퇴근 누락(회)", "number"], ["step", "적용 단계", "stepsel"],
@@ -1658,7 +1690,7 @@
       if (!confirm("이 항목을 삭제할까요?")) return;
       var r = await sb.from("portal_records").delete().eq("id", x.id).select("id");
       if (r.error || !r.data || !r.data.length){ alert("삭제하지 못했습니다: " + errMsg(r)); return; }
-      S.recs[key] = S.recs[key].filter(function(y){ return y.id !== x.id; }); logp(key, "delete", d.name || d.target); closeModal(); after();
+      S.recs[key] = S.recs[key].filter(function(y){ return y.id !== x.id; }); logChange(key, "delete", d.name || d.target, x.data, {}, { defKey: defKey }); closeModal(); after();
     };
     $("#rf", m).addEventListener("submit", async function(e){
       e.preventDefault(); var fd = new FormData(e.target), data = Object.assign({}, x ? x.data : {});
@@ -1671,12 +1703,12 @@
       if (defKey === "violations" && data.quarter && !/^\d{4}-[1-4]Q$/.test(data.quarter)){ alert("분기는 2026-3Q 형식으로 입력하세요."); return; }
       if (REQ_FIELDS[defKey] || defKey === "worktypes"){ var miss = missingRequired(def, defKey, data); if (miss.length && !confirm("필수 항목이 비어 있습니다: " + miss.join(", ") + "\n\n그래도 저장할까요?")) return; }
       if (!(await confirmOrgChange(defKey, x, data))) return;
-      var oldChild = x ? { birth: x.data.birth, child_name: x.data.child_name } : {};
+      var recB = x ? x.data : {}, oldChild = x ? { birth: x.data.birth, child_name: x.data.child_name } : {};
       var r = isNew ? await sb.from("portal_records").insert({ cat: c.id, menu: def.menu, data: data, updated_by: me.email }).select("*")
                     : await sb.from("portal_records").update({ data: data, updated_by: me.email, updated_at: new Date().toISOString() }).eq("id", x.id).select("*");
       if (r.error || !r.data || !r.data.length){ alert("저장하지 못했습니다: " + errMsg(r)); return; }
       if (isNew) S.recs[key].push(r.data[0]); else Object.assign(x, r.data[0]);
-      logp(key, isNew ? "add" : "edit", data.name || data.target); closeModal(); toast("저장했습니다.");
+      logChange(key, isNew ? "add" : "edit", data.name || data.target, recB, data, { defKey: defKey }); closeModal(); toast("저장했습니다.");
       if (REQ_FIELDS[defKey] || defKey === "worktypes"){ try { await propagateChild(isNew ? r.data[0] : x, oldChild); } catch(err){} }
       after();
     });
@@ -2711,7 +2743,7 @@
       ["return_date", "복직일", "date"], ["prior", "입사 전 사용(타사)", "select", ["입사 전(타사)"]], ["birth", "자녀 생년월일(실제 출산일)", "date"], ["due_date", "출산 예정일", "date"], ["multi", "다태아", "select", ["쌍둥이", "세쌍둥이 이상"]], ["child_name", "자녀 호칭(선택)", "text", "태명·이름"], ["ext6", "육아휴직 6개월 연장", "select", ["대상"]], ["short_why", "단기 육아휴직 사유", "select", ["휴원·휴교·방학", "자녀 질병·사고 입원", "감염병 등 격리", "기타"]], ["family", "돌봄 대상 가족", "text"],
       ["basis", "휴직원 문서번호", "text"], ["return_doc", "복직원 문서번호", "text"], ["email", "개인 메일", "text"],
       ["tags", "태그", "text"], ["content", "세부 내용", "textarea"]],
-    gen: { typeF: "type", nameF: "target", status: "period", history: true, files: true, cols: ["type", "target", "org", "team", "_period", "days", "_limit", "return_date", "_status"], periodLabel: "휴직 기간",
+    gen: { typeF: "type", nameF: "target", status: "period", history: true, files: true, cols: ["type", "target", "gender", "org", "team", "_period", "days", "_limit", "return_date", "_status"], periodLabel: "휴직 기간",
       statsFirst: true, groups: [["육아휴직", ["육아휴직", "단기 육아휴직", "임신 중 육아휴직", "배우자 임신 중 육아휴직"]], ["가족돌봄", ["가족돌봄휴직"]], ["질병", ["질병휴직"]], ["무급·기타", ["무급휴직", "기타휴직"]]],
       hint: "육아휴직(단기·배우자 임신 중 포함)·가족돌봄휴직·질병휴직(병가 1개월 이상)·무급휴직 기록입니다. 질병·무급·기타휴직은 재직 중 종류별 누적 1년 미만입니다. 육아휴직 기간은 달력 기준 개월로 셉니다. 이름을 누르면 휴가·단축근무까지 이어진 연계 이력과 한도·사용 기한이 함께 보입니다. 휴직 시작일과 복직일(종료 다음 날)은 홈의 근무형태 변경 알림에 표시됩니다.",
       stats: { date: "start", dims: [["휴직 유형별", "type"], ["사업부별", "org"], ["성별", "gender"], ["팀별", "team"]], duration: ["start", "end", "평균 휴직 기간"],
@@ -3062,10 +3094,11 @@
     F.addEventListener("submit", async function(e){ e.preventDefault(); var L = run(); if (!L) return; if (!L.o.target){ alert("이름을 넣으세요."); return; }
       var R = L.R, data = Object.assign({}, x ? x.data : {}, L.o, { list: "settle", comp_source: (x && x.data.comp_source) || "manual",
         result: { era: R.era, mon: R.mon, hTotal: R.hTotal, fTotal: R.fTotal, diff: R.diff, diffPay: R.diffPay, curF: R.curF, curM: R.curM, used: R.used, carry: R.carry, comp: R.comp, final: R.final, fyStart: R.fyStart, events: R.events, notes: R.notes, at: todayStr() } });
+      var stB = x ? x.data : {};
       var r = x ? await sb.from("portal_records").update({ data: data, updated_by: me.email, updated_at: new Date().toISOString() }).eq("id", x.id).select("*")
                 : await sb.from("portal_records").insert({ cat: "leave", menu: "annual", data: data, updated_by: me.email }).select("*");
       if (r.error || !r.data || !r.data.length){ alert("저장하지 못했습니다: " + errMsg(r)); return; }
-      if (x) Object.assign(x, r.data[0]); else S.recs["leave.annual"].push(r.data[0]); logp("leave.annual", x ? "edit" : "add", "정산 " + data.target);
+      if (x) Object.assign(x, r.data[0]); else S.recs["leave.annual"].push(r.data[0]); logChange("leave.annual", x ? "edit" : "add", "퇴직자 연차 정산 · " + data.target, stB, data);
       try { await syncStaffRetire(data); } catch(e2){ console.warn(e2); }
       toast("저장했습니다." + (can("home.staff", "write") ? " 재직자 현황에도 퇴사(" + data.retire + ")로 반영했습니다." : "")); location.hash = "#/c/leave/annual/settle"; });
   }
@@ -3502,14 +3535,14 @@
       (x && x.data.retire_src === "settle" ? '<p class="full hint" style="font-size:12px">퇴직자 연차 정산(' + esc(x.data.retire_at || "") + ')에서 퇴사로 먼저 등록된 사람입니다. 다음 인원 현황 업로드 때 명단 기준으로 다시 맞춰집니다.</p>' : '') +
       '<div class="form-actions">' + (x && can("home.staff", "edit") ? '<button type="button" class="btn danger" id="seDel" style="margin-right:auto">삭제</button>' : '') + '<button type="button" class="btn ghost" id="seNo">취소</button><button class="btn primary">저장</button></div></form>', "wide");
     $("#seNo", m).onclick = closeModal;
-    if ($("#seDel", m)) $("#seDel", m).onclick = async function(){ if (!confirm(d.target + " 님을 재직자 현황에서 삭제할까요? 퇴사자는 삭제하지 말고 「퇴직」으로 두는 것을 권합니다.")) return; var r = await sb.from("portal_records").delete().eq("id", x.id).select("id"); if (r.error || !r.data || !r.data.length){ alert("삭제하지 못했습니다: " + errMsg(r)); return; } S.recs["home.staff"] = S.recs["home.staff"].filter(function(y){ return y.id !== x.id; }); closeModal(); drawStaff(); };
+    if ($("#seDel", m)) $("#seDel", m).onclick = async function(){ if (!confirm(d.target + " 님을 재직자 현황에서 삭제할까요? 퇴사자는 삭제하지 말고 「퇴직」으로 두는 것을 권합니다.")) return; var r = await sb.from("portal_records").delete().eq("id", x.id).select("id"); if (r.error || !r.data || !r.data.length){ alert("삭제하지 못했습니다: " + errMsg(r)); return; } S.recs["home.staff"] = S.recs["home.staff"].filter(function(y){ return y.id !== x.id; }); logChange("home.staff", "delete", d.target, d, {}); closeModal(); drawStaff(); };
     $("#sef", m).addEventListener("submit", async function(e){ e.preventDefault(); var fd = new FormData(e.target), data = Object.assign({}, d, { list: "emp" });
       F2.forEach(function(f){ data[f[0]] = String(fd.get(f[0]) || "").trim(); }); if (!data.target){ alert("이름을 넣으세요."); return; }
       var st = fd.get("status"); data.status = st; if (st === "퇴직"){ data.inactive = true; } else { delete data.inactive; delete data.retire_src; }
       data.kind = rosterKind(data.position); data.scope = rosterScope(data); if (!x) data.source = "manual";
       var dup = staffRecs().filter(function(y){ return (!x || y.id !== x.id) && y.data.target === data.target; })[0]; if (dup && !confirm("같은 이름(" + data.target + ")이 이미 있습니다. 동명이인이면 이름 뒤에 A·B를 붙이세요. 그래도 저장할까요?")) return;
       var r = x ? await sb.from("portal_records").update({ data: data, updated_by: me.email, updated_at: new Date().toISOString() }).eq("id", x.id).select("*") : await sb.from("portal_records").insert({ cat: "home", menu: "staff", data: data, updated_by: me.email }).select("*");
-      if (r.error || !r.data || !r.data.length){ alert("저장하지 못했습니다: " + errMsg(r)); return; } if (x) Object.assign(x, r.data[0]); else S.recs["home.staff"].push(r.data[0]); closeModal(); toast("저장했습니다."); drawStaff(); });
+      if (r.error || !r.data || !r.data.length){ alert("저장하지 못했습니다: " + errMsg(r)); return; } if (x) Object.assign(x, r.data[0]); else S.recs["home.staff"].push(r.data[0]); logChange("home.staff", x ? "edit" : "add", data.target, x ? d : {}, data); closeModal(); toast("저장했습니다."); drawStaff(); });
   }
 
   // 조직도 엑셀 올리기 → 변경 확인 → 반영
@@ -3668,10 +3701,10 @@
         '<label class="full">역할 메모<input name="role" value="' + esc(d.role || "") + '" placeholder="예: HR실장, 급여 담당, GA 비품, HRBP"></label><label class="full">담당 범위 (직책자만, 쉼표로 여러 개)<input name="scope" value="' + esc(d.scope || "") + '" placeholder="예: 커뮤니티팀, 마케팅본부 · 사업부 전체를 맡으면 소속명(예: CC)"></label>' +
         '<div class="form-actions">' + (x && can(key, "edit") ? '<button type="button" class="btn danger" id="ppDel" style="margin-right:auto">삭제</button>' : '') + '<button type="button" class="btn ghost" id="ppNo">취소</button><button class="btn primary">저장</button></div></form>', "mid");
       $("#ppNo", m).onclick = closeModal;
-      if ($("#ppDel", m)) $("#ppDel", m).onclick = async function(){ if (!confirm(x.data.target + " 님을 명단에서 삭제할까요?")) return; var r = await sb.from("portal_records").delete().eq("id", x.id).select("id"); if (r.error || !r.data || !r.data.length){ alert("삭제하지 못했습니다: " + errMsg(r)); return; } S.recs[key] = all.filter(function(y){ return y.id !== x.id; }); closeModal(); rer(); };
+      if ($("#ppDel", m)) $("#ppDel", m).onclick = async function(){ if (!confirm(x.data.target + " 님을 명단에서 삭제할까요?")) return; var r = await sb.from("portal_records").delete().eq("id", x.id).select("id"); if (r.error || !r.data || !r.data.length){ alert("삭제하지 못했습니다: " + errMsg(r)); return; } S.recs[key] = all.filter(function(y){ return y.id !== x.id; }); logChange(key, "delete", x.data.target, x.data, {}); closeModal(); rer(); };
       $("#ppf", m).addEventListener("submit", async function(e){ e.preventDefault(); var fd = new FormData(e.target), data = Object.assign({}, x ? x.data : {}, { list: "people" }); ["kind", "target", "org", "team", "position", "email", "email2", "role", "scope"].forEach(function(k){ data[k] = String(fd.get(k) || "").trim(); }); if (fd.get("inactive")) data.inactive = true; else { delete data.inactive; delete data.inactive_at; }
         if (!/@/.test(data.email + data.email2)){ alert("회사 메일이나 개인 메일 중 하나는 넣으세요."); return; }
-        var ok = x ? await save(x, data) : await add(data); if (ok){ closeModal(); toast("저장했습니다."); rer(); } });
+        var ppB = x ? x.data : {}, ok = x ? await save(x, data) : await add(data); if (ok){ logChange(key, x ? "person-edit" : "person-add", data.target, ppB, data); closeModal(); toast("저장했습니다."); rer(); } });
     }
     function amPreview(x){
       var d = x.data, tg = amTargets(d), body = amBodyHtml(d);
@@ -3729,7 +3762,7 @@
       F.addEventListener("input", upd); subj.addEventListener("input", upd); F.addEventListener("change", function(e){ if (e.target.name === "source" || e.target.name === "tagq"){ drawWho(); drawVars(); } upd(); }); $("#pvWho", m).onchange = upd;
       drawWho(); upd();
       $("#amNo", m).onclick = function(){ if (st.dirty && !confirm("저장하지 않고 닫을까요?")) return; closeModal(); };
-      if ($("#amDel", m)) $("#amDel", m).onclick = async function(){ if (!confirm("이 규칙을 삭제할까요?")) return; var r = await sb.from("portal_records").delete().eq("id", x.id).select("id"); if (r.error || !r.data || !r.data.length){ alert("삭제하지 못했습니다: " + errMsg(r)); return; } S.recs[key] = all.filter(function(y){ return y.id !== x.id; }); closeModal(); rer(); };
+      if ($("#amDel", m)) $("#amDel", m).onclick = async function(){ if (!confirm("이 규칙을 삭제할까요?")) return; var r = await sb.from("portal_records").delete().eq("id", x.id).select("id"); if (r.error || !r.data || !r.data.length){ alert("삭제하지 못했습니다: " + errMsg(r)); return; } S.recs[key] = all.filter(function(y){ return y.id !== x.id; }); logChange(key, "delete", x.data.target, x.data, {}); closeModal(); rer(); };
       $("#amOk", m).onclick = async function(){
         var fd = new FormData(F), data = Object.assign({}, d);
         ["target", "source", "event", "when", "scope", "mode", "tagq", "subject"].forEach(function(k){ data[k] = String(fd.get(k) || "").trim(); });
@@ -3737,8 +3770,8 @@
         data.offset = +fd.get("offset") || 0; data.day = Math.max(1, Math.min(31, +fd.get("day") || 1)); data.list = "rule";
         data.rcpt_to = rcpRead($('[data-rcp="to"]', m)); data.rcpt_cc = rcpRead($('[data-rcp="cc"]', m)); data.body_html = st.getHtml(); data.body = MailCore.htmlToText(data.body_html); delete data.to; delete data.cc;
         if (MailCore.specEmpty(data.rcpt_to)){ alert("받는 사람을 한 명 이상 정하세요."); return; }
-        var ok = x ? await save(x, data) : await add(data);
-        if (ok){ logp(key, x ? "rule-edit" : "rule-add", data.target); closeModal(); toast("저장했습니다."); rer(); }
+        var amB = x ? x.data : {}, ok = x ? await save(x, data) : await add(data);
+        if (ok){ logChange(key, x ? "rule-edit" : "rule-add", data.target, amB, data); closeModal(); toast("저장했습니다."); rer(); }
       };
     }
   }
@@ -3774,7 +3807,7 @@
          ["적용기간", function(d){ return esc((d.start || "") + (d.start || d.end ? " ~ " : "") + (d.end || "")); }], ["1주 소정근로시간", function(d){ return d.weekly_hours ? esc(d.weekly_hours) + "시간" : ""; }],
          ["태그", function(d){ return esc(d.tags || ""); }], ["상태", function(d){ return stBadge(d); }]].concat(f.iss ? [["이상 사유", function(d, x){ return issueBadges(recIssues(key, x)); }]] : [])
       : [["구분", function(d){ return typeBadges(d); }], ["대상", function(d){ return '<b>' + esc(d.target || "") + '</b>'; }], ["소속", function(d){ return esc(wtOrg(d)); }], ["팀", function(d){ return esc(wtTeam(d)); }],
-         ["적용일", function(d){ return esc((d.start || "") + (d.end ? " ~ " + d.end : "")); }], ["태그", function(d){ return esc(d.tags || ""); }], ["상태", function(d){ return stBadge(d); }]];
+         ["적용일", function(d){ var en = exEnd(d); return esc((d.start || "") + (en ? " ~ " + en : "")) + (en && !d.end ? ' <small class="hint" title="세부 내용에 적힌 기간에서 읽음">(내용 기준)</small>' : ''); }], ["태그", function(d){ return esc(d.tags || ""); }], ["상태", function(d){ return stBadge(d); }]];
     var list = [];
     function rer(){ renderWorktypes(c, tab); }
     // only the table is redrawn while typing, so the search box keeps focus (한글 입력 유지)
@@ -4536,7 +4569,7 @@
       '<section class="panel"><div class="panel-head"><div><h2>업무분장 담당자 목록</h2><div class="desc">업무분장표·캘린더에서 고를 수 있는 담당자입니다. 순서대로 색이 정해집니다.</div></div><button class="btn sm" id="sAdd">+ 담당자 추가</button></div>' +
       '<table class="tbl" style="min-width:0"><thead><tr><th>순서</th><th>이름</th><th>팀</th><th>사용</th><th></th></tr></thead><tbody>' +
       staff.map(function(s){ return '<tr><td class="num">' + s.sort + '</td><td>' + chip(s.name) + '</td><td>' + esc(s.team || "") + '</td><td>' + (s.active ? "사용" : "숨김") + '</td><td><button class="btn sm" data-s="' + esc(s.name) + '">수정</button></td></tr>'; }).join("") + '</tbody></table></section>' +
-      '<section class="panel"><div class="panel-head"><h2>최근 변경 이력</h2></div><div id="logBox" class="log">불러오는 중…</div></section>';
+      '<section class="panel"><div class="panel-head"><h2>최근 변경 이력</h2></div><div id="logBox"><p class="hint">불러오는 중…</p></div></section>';
     $("#am").innerHTML = h;
     $("#am").insertAdjacentHTML("afterbegin", '<section class="panel" id="expP"><div class="panel-head"><div><h2>전체 내려받기</h2><div class="desc">포털의 매뉴얼과 쌓인 자료를 ZIP 파일 하나로 내려받습니다. 포털을 쓰지 않게 되거나 백업이 필요할 때 쓰세요. 인사 개인정보가 들어 있으니 보관에 주의하세요.</div></div></div>' +
       '<div class="exp-opts"><label><input type="checkbox" id="exM" checked> <b>매뉴얼</b> — 카테고리별 <b>Word(.docx)</b>, 복사·수정 가능(PDF는 Word에서 다른 이름으로 저장)</label><label><input type="checkbox" id="exD" checked> <b>현황 자료</b> — 카테고리별 Excel(목록별 시트)</label>' +
@@ -4549,8 +4582,34 @@
     $all("[data-u]").forEach(function(b){ b.onclick = function(){ openUser(users.filter(function(u){ return u.email === b.dataset.u; })[0], groups); }; });
     $("#sAdd").onclick = function(){ openStaff(null, staff); };
     $all("[data-s]").forEach(function(b){ b.onclick = function(){ openStaff(staff.filter(function(s){ return s.name === b.dataset.s; })[0], staff); }; });
-    var lg = await sb.from("portal_log").select("*").order("at", { ascending: false }).limit(80);
-    $("#logBox").textContent = (lg.data || []).map(function(l){ return String(l.at).slice(0, 16).replace("T", " ") + "  " + l.email + "  [" + l.area + "/" + l.action + "] " + (l.detail || ""); }).join("\n") || "기록이 없습니다.";
+    var LOGS = [], logOff = 0, LF = { who: "", area: "", act: "", per: "30", q: "" }, logOpen = {};
+    async function moreLog(){ var lg = await sb.from("portal_log").select("*").order("at", { ascending: false }).range(logOff, logOff + 199); var d = lg.data || []; LOGS = LOGS.concat(d.map(logParse)); logOff += d.length; drawLog(d.length === 200); }
+    function drawLog(hasMore){
+      var box = $("#logBox"); if (!box) return; var nm = {}; users.forEach(function(u){ nm[String(u.email).toLowerCase()] = u.name || u.email; });
+      function who(o){ return nm[String(o.l.email || "").toLowerCase()] || o.l.email || ""; }
+      var t0 = LF.per ? addDay(todayStr(), -(+LF.per)) : "", q = LF.q.toLowerCase();
+      var base = LOGS.filter(function(o){ return !t0 || String(o.l.at).slice(0, 10) >= t0; });
+      function pass(o, skip){ return (skip === "who" || !LF.who || who(o) === LF.who) && (skip === "area" || !LF.area || logAreaName(o.l.area) === LF.area) && (skip === "act" || !LF.act || (LOG_ACT[o.l.action] || o.l.action) === LF.act) &&
+        (!q || [who(o), logAreaName(o.l.area), o.t, JSON.stringify(o.d || ""), JSON.stringify(o.p || "")].join(" ").toLowerCase().indexOf(q) >= 0); }
+      function opts(k, fn){ var c = {}; base.forEach(function(o){ if (pass(o, k)){ var v = fn(o); c[v] = (c[v] || 0) + 1; } }); return '<option value="">전체</option>' + Object.keys(c).sort().map(function(v){ return '<option' + (LF[k] === v ? " selected" : "") + ' value="' + esc(v) + '">' + esc(v) + ' (' + c[v] + ')</option>'; }).join(""); }
+      var list = base.filter(function(o){ return pass(o); });
+      function det(o){ var h = ""; if (o.d && o.d.length) h += '<ul class="lg-d">' + o.d.map(function(r){ return '<li><b>' + esc(r[0]) + '</b> <s>' + (r[1] ? esc(r[1]) : '<i>(없음)</i>') + '</s> → <span>' + (r[2] ? esc(r[2]) : '<i>(없음)</i>') + '</span></li>'; }).join("") + '</ul>';
+        if (o.p) h += '<div class="lg-p"><b>' + esc(o.p.k || "본문") + '</b> 문단 추가 ' + o.p.na + ' · 삭제 ' + o.p.nd + (o.p.add || []).map(function(s){ return '<div class="lg-add">+ ' + esc(s) + '</div>'; }).join("") + (o.p.del || []).map(function(s){ return '<div class="lg-del">− ' + esc(s) + '</div>'; }).join("") + (o.p.na + o.p.nd > (o.p.add || []).length + (o.p.del || []).length ? '<div class="hint">… 일부만 표시</div>' : '') + '</div>';
+        return h; }
+      box.innerHTML = '<div class="lg-f"><select data-lf="per">' + [["7", "최근 7일"], ["30", "최근 30일"], ["90", "최근 90일"], ["", "불러온 전체"]].map(function(p){ return '<option value="' + p[0] + '"' + (LF.per === p[0] ? " selected" : "") + '>' + p[1] + '</option>'; }).join("") + '</select>' +
+        '<label>사람 <select data-lf="who">' + opts("who", who) + '</select></label><label>메뉴 <select data-lf="area">' + opts("area", function(o){ return logAreaName(o.l.area); }) + '</select></label><label>작업 <select data-lf="act">' + opts("act", function(o){ return LOG_ACT[o.l.action] || o.l.action; }) + '</select></label>' +
+        '<input type="search" data-lf="q" value="' + esc(LF.q) + '" placeholder="대상·내용 검색"><span class="hint">' + list.length + '건</span></div>' +
+        '<div class="tbl-box"><table class="rec compact lg-tbl"><thead><tr><th>일시</th><th>이름</th><th>메뉴</th><th>작업</th><th>대상</th><th>상세</th></tr></thead><tbody>' +
+        (list.length ? list.map(function(o){ var n = (o.d ? o.d.length : 0) + (o.p ? 1 : 0), id = o.l.id; return '<tr><td style="white-space:nowrap">' + esc(String(o.l.at).slice(0, 16).replace("T", " ")) + '</td><td>' + esc(who(o)) + '</td><td>' + esc(logAreaName(o.l.area)) + '</td><td>' + esc(LOG_ACT[o.l.action] || o.l.action || "") + '</td><td>' + esc(o.t) + '</td><td>' +
+          (n ? '<button type="button" class="btn sm ghost" data-lo="' + id + '">' + (o.d && o.d.length ? "바뀐 칸 " + o.d.length : "본문 변경") + (logOpen[id] ? " ▴" : " ▾") + '</button>' : (o.d ? '<span class="hint">바뀐 내용 없음</span>' : '')) + '</td></tr>' +
+          (n && logOpen[id] ? '<tr class="lg-row"><td colspan="6">' + det(o) + '</td></tr>' : ''); }).join("") : '<tr><td colspan="6" class="hint" style="padding:14px">조건에 맞는 기록이 없습니다.</td></tr>') + '</tbody></table></div>' +
+        (hasMore ? '<div style="text-align:center;margin-top:8px"><button type="button" class="btn sm" id="lgMore">더 보기 (200건씩)</button></div>' : '') +
+        '<p class="hint" style="font-size:12px;margin-top:6px">상세 내역은 ' + esc("2026-11-30") + ' 이후 저장분부터 남습니다. 그 전 기록은 대상만 보입니다.</p>';
+      $all("[data-lf]", box).forEach(function(s){ s[s.tagName === "INPUT" ? "onchange" : "onchange"] = function(){ LF[s.dataset.lf] = s.value.trim(); drawLog(hasMore); }; });
+      $all("[data-lo]", box).forEach(function(b){ b.onclick = function(){ logOpen[b.dataset.lo] = !logOpen[b.dataset.lo]; drawLog(hasMore); }; });
+      if ($("#lgMore")) $("#lgMore").onclick = function(){ this.disabled = true; this.textContent = "불러오는 중…"; moreLog(); };
+    }
+    moreLog();
   }
   function openUser(u, groups){
     var isNew = !u; u = u || { email: "", name: "", team: "HRM팀", perms: {} };
@@ -4559,9 +4618,14 @@
       '<form id="uf"><div class="perm-grid"><span>이메일</span><input name="email" type="email" value="' + esc(u.email) + '"' + (isNew ? " required" : " readonly") + '>' +
       '<span>이름</span><input name="name" value="' + esc(u.name || "") + '"><span>팀</span><input name="team" value="' + esc(u.team || "") + '">' +
       '<span><b>전체 관리자</b> <small class="hint">(모든 카테고리·권한 관리)</small></span><select name="admin"><option value="none">아니요</option><option value="manage"' + (LV[p.admin] >= 4 ? " selected" : "") + '>예</option></select>' +
-      groups.map(function(g){ return '<div class="gh">' + esc(g.name) + '</div>' + g.keys.map(function(k){ return '<span>' + esc(k[1]) + '</span><select name="k:' + k[0] + '">' + levels.map(function(l){ return '<option value="' + l + '"' + ((p[k[0]] || "none") === l ? " selected" : "") + '>' + LV_LABEL[l] + '</option>'; }).join("") + '</select>'; }).join(""); }).join("") +
-      '</div><div class="modal-actions" style="margin-top:16px">' + (!isNew ? '<button type="button" class="btn danger" id="uDel" style="margin-right:auto">포털 권한 삭제</button>' : '') + '<button type="button" class="btn ghost" id="uNo">취소</button><button class="btn primary">저장</button></div></form>', "mid");
+      '<span><b>전체 일괄</b> <small class="hint">(아래 모든 메뉴)</small></span><div class="perm-bulk">' + levels.map(function(l){ return '<button type="button" class="btn sm" data-pbulk="' + l + '">' + LV_LABEL[l] + '</button>'; }).join("") + '</div>' +
+      groups.map(function(g, gi){ return '<div class="gh">' + esc(g.name) + ' <select class="g-bulk" data-gbulk="' + gi + '"><option value="">이 카테고리 전체…</option>' + levels.map(function(l){ return '<option value="' + l + '">' + LV_LABEL[l] + '</option>'; }).join("") + '</select></div>' + g.keys.map(function(k){ return '<span>' + esc(k[1]) + '</span><select name="k:' + k[0] + '" data-g="' + gi + '" data-init="' + (p[k[0]] || "none") + '">' + levels.map(function(l){ return '<option value="' + l + '"' + ((p[k[0]] || "none") === l ? " selected" : "") + '>' + LV_LABEL[l] + '</option>'; }).join("") + '</select>'; }).join(""); }).join("") +
+      '</div><div class="modal-actions" style="margin-top:16px">' + (!isNew ? '<button type="button" class="btn danger" id="uDel" style="margin-right:auto">포털 권한 삭제</button>' : '<span style="margin-right:auto"></span>') + '<span class="hint" id="pbCnt" style="align-self:center"></span><button type="button" class="btn ghost" id="uNo">취소</button><button class="btn primary">저장</button></div></form>', "mid");
     $("#uNo", m).onclick = closeModal;
+    function pbMark(){ var n = 0; $all('select[data-init]', m).forEach(function(sl){ var ch = sl.value !== sl.dataset.init; sl.classList.toggle("chg", ch); if (ch) n++; }); $("#pbCnt", m).textContent = n ? "변경 " + n + "개(저장 전)" : ""; }
+    $all("[data-pbulk]", m).forEach(function(b){ b.onclick = function(){ $all('select[data-init]', m).forEach(function(sl){ sl.value = b.dataset.pbulk; }); pbMark(); }; });
+    $all("[data-gbulk]", m).forEach(function(gs){ gs.onchange = function(){ if (!gs.value) return; $all('select[data-g="' + gs.dataset.gbulk + '"]', m).forEach(function(sl){ sl.value = gs.value; }); gs.value = ""; pbMark(); }; });
+    $all('select[data-init]', m).forEach(function(sl){ sl.addEventListener("change", pbMark); });
     if ($("#uDel", m)) $("#uDel", m).onclick = async function(){
       if (u.email === me.email){ alert("내 계정의 권한은 삭제할 수 없습니다."); return; }
       if (!confirm(u.email + " 의 포털 권한을 삭제할까요? (로그인 계정 자체는 지워지지 않습니다)")) return;
@@ -4578,7 +4642,9 @@
       var rec = { email: email, name: String(fd.get("name")).trim(), team: String(fd.get("team")).trim(), perms: perms, updated_at: new Date().toISOString() };
       var x = await sb.from("portal_access").upsert(rec).select("email");
       if (x.error || !x.data || !x.data.length){ alert("저장하지 못했습니다: " + errMsg(x)); return; }
-      logp("admin", isNew ? "add" : "perm", email + " " + JSON.stringify(perms));
+      function pv(pp){ var o = {}; if (LV[pp.admin] >= 4) o["전체 관리자"] = "예"; groups.forEach(function(g){ g.keys.forEach(function(k){ if (pp[k[0]] && pp[k[0]] !== "none") o[g.name === "홈" ? k[1] : g.name + "·" + k[1]] = LV_LABEL[pp[k[0]]]; }); }); return o; }
+      var pb = pv(p), pa = pv(perms), pl = {}; Object.keys(pb).concat(Object.keys(pa)).forEach(function(k){ pl[k] = k; });
+      logChange("admin", isNew ? "add" : "perm", (rec.name ? rec.name + " " : "") + email, pb, pa, { labels: pl });
       if (email === me.email){ me.perms = perms; }
       closeModal(); toast("권한을 저장했습니다."); renderAdmin();
     });
