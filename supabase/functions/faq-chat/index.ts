@@ -36,7 +36,21 @@ const FALLBACK_TEXT =
 
 /* ---------- 준비 ---------- */
 const anthropic = new Anthropic({ apiKey: Deno.env.get("ANTHROPIC_API_KEY") });
-const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
+// 서비스(비밀) 키: 예전 이름(SUPABASE_SERVICE_ROLE_KEY)이 없으면 새 형식 키(SUPABASE_SECRET_KEYS)를 씁니다.
+function serviceKey(): string {
+  const legacy = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  if (legacy) return legacy;
+  try {
+    const m = JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") || "{}");
+    const k = m.default || Object.values(m)[0];
+    if (k) return String(k);
+  } catch { /* 무시 */ }
+  const one = Deno.env.get("SUPABASE_SECRET_KEY");
+  if (one) return one;
+  console.error("Supabase 서비스 키를 찾지 못했습니다 (SUPABASE_SERVICE_ROLE_KEY / SUPABASE_SECRET_KEYS).");
+  return "";
+}
+const db = createClient(Deno.env.get("SUPABASE_URL")!, serviceKey(), {
   auth: { persistSession: false },
 });
 const ALLOWED = (Deno.env.get("ALLOWED_ORIGIN") || "").split(",").map((s) => s.trim()).filter(Boolean);
