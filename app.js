@@ -1020,7 +1020,8 @@
     if ($("#fAdd")) $("#fAdd").onclick = function(){ openFaq(null, renderFaq); };
   }
   function openFaq(f, after){
-    var isNew = !f; f = f || { question: "", answer: "", kind: "", asked_on: todayStr(), status: "진행 중", answerer: me.name, source: "특수 문의" };
+    // f 없이 부르거나 id 없는 미리 채운 값(예: 챗봇 미답변 질문)을 넘기면 새 FAQ
+    var isNew = !f || !f.id; f = isNew ? Object.assign({ question: "", answer: "", kind: "", asked_on: todayStr(), status: "진행 중", answerer: me.name, source: "특수 문의" }, f || {}) : f;
     var types = String(f.qtype || "").split(",").map(function(s){ return s.trim(); }).filter(Boolean);
     var m = showModal('<h3>' + (isNew ? "FAQ 추가" : "FAQ 수정") + '</h3><p class="hint">유형을 고르면 분석용 분류(근태·시간외근로·휴가·휴직·복리후생·기타)가 자동으로 정해집니다. 문의 날짜·분류는 FAQ 문의 분석에 바로 반영됩니다.</p><form class="f" id="ff">' +
       '<label class="full">질문<input name="question" value="' + esc(f.question) + '" required></label>' +
@@ -1098,6 +1099,7 @@
       if (removed.length) sb.storage.from(BUCKET).remove(removed.map(function(r){ return r.path; })).then(function(){});
       added.forEach(function(a){ URL.revokeObjectURL(a.url); });
       if (isNew) S.faq.push(x.data[0]); else Object.assign(f, x.data[0]);
+      if (isNew && f._missIds && f._missIds.length) await setBotMissHandled(f._missIds, true);
       logChange("faq", isNew ? "add" : "edit", rec.question, fqB, rec, { keysFromAfter: true }); closeModal(); toast("FAQ를 저장했습니다."); after && after();
     });
   }
@@ -1148,13 +1150,91 @@
     return ymd(d);
   }
   var faqTab = "dash", faqDash = null;
+  /* ---------- 챗봇 미답변 질문 (portal_chat_misses: FAQ 챗봇이 답하지 못한 질문) ---------- */
+  var botMissFilter = "open", botMissQ = "";
+  var BOT_REASON = { no_match: ["관련 FAQ 없음", "warn"], not_cited: ["FAQ 근거 없이 안내", "info"], refusal: ["답변 거절", "danger"] };
+  function loadBotMissCount(){
+    try {
+      sb.from("portal_chat_misses").select("id", { count: "exact", head: true }).eq("handled", false).then(function(r){
+        var el = $("#botMissN"); if (el && !r.error && r.count != null) el.textContent = r.count || "";
+      });
+    } catch(e){}
+  }
+  async function setBotMissHandled(ids, v){
+    var x = await sb.from("portal_chat_misses").update({ handled: v, handled_by: v ? me.name : null, handled_at: v ? new Date().toISOString() : null }).in("id", ids).select("id");
+    if (x.error || !x.data || !x.data.length){ alert("처리 상태를 바꾸지 못했습니다" + (x.error ? ": " + x.error.message : ". FAQ 쓰기 권한을 확인하세요.")); return false; }
+    return true;
+  }
+  async function drawBotMisses(host){
+    var w = can("home.faq", "write");
+    var head = '<div class="panel-head"><div><h2>🤖 챗봇 미답변 질문</h2><div class="desc">직원용 FAQ 챗봇이 등록된 FAQ로 답하지 못한 질문입니다. 같은 질문은 묶어서 많이 물어본 순으로 보여 줍니다. 질문한 사람 정보는 저장하지 않으며 180일 뒤 자동 삭제됩니다.</div></div>';
+    host.innerHTML = '<section class="panel" style="margin-top:0">' + head + '</div><p class="hint" style="padding:0 16px 16px">불러오는 중…</p></section>';
+    var r = await sb.from("portal_chat_misses").select("*").order("created_at", { ascending: false }).limit(2000);
+    if (faqTab !== "bot" || !document.body.contains(host)) return;
+    if (r.error){
+      host.innerHTML = '<section class="panel" style="margin-top:0">' + head + '</div><p class="hint" style="padding:0 16px 16px">목록을 불러오지 못했습니다: ' + esc(r.error.message) + '<br>Supabase SQL Editor에서 supabase/portal_chatbot.sql 을 실행했는지 확인하세요.</p></section>';
+      return;
+    }
+    var all = r.data || [];
+    function dt(x){ var d = new Date(x.created_at); return isNaN(d) ? "" : ymd(d) + " " + String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"); }
+    function groups(){
+      var q = botMissQ.trim(), g = {}, order = [];
+      all.forEach(function(x){
+        if (botMissFilter === "open" && x.handled) return;
+        if (botMissFilter === "done" && !x.handled) return;
+        if (q && String(x.question).indexOf(q) < 0) return;
+        var k = qKey(x.question) || x.id;
+        if (!g[k]){ g[k] = { key: k, items: [] }; order.push(k); }
+        g[k].items.push(x); // 최신순으로 들어오므로 items[0]이 가장 최근
+      });
+      return order.map(function(k){ return g[k]; }).sort(function(a, b){ return b.items.length - a.items.length || (a.items[0].created_at < b.items[0].created_at ? 1 : -1); });
+    }
+    function draw(){
+      var open = all.filter(function(x){ return !x.handled; }).length;
+      var el = $("#botMissN"); if (el) el.textContent = open || "";
+      var gs = groups();
+      host.innerHTML = '<section class="panel" style="margin-top:0">' + head +
+        '<div class="rec-tools" style="margin:0"><select id="bmSel">' + [["open", "미처리"], ["done", "처리 완료"], ["all", "전체"]].map(function(o){ return '<option value="' + o[0] + '"' + (o[0] === botMissFilter ? " selected" : "") + '>' + o[1] + '</option>'; }).join("") + '</select>' +
+        '<input type="search" id="bmQ" placeholder="질문 검색" value="' + esc(botMissQ) + '"></div></div>' +
+        '<div class="hint" style="font-size:12px;margin:0 0 8px">미처리 ' + open + '건 · 표시 ' + gs.length + '개 질문' + (w ? ' · <b>FAQ로 등록</b>하면 답변을 적어 저장하는 즉시 챗봇에도 반영되고, 이 질문은 처리 완료로 바뀝니다.' : '') + '</div>' +
+        '<div class="tbl-box" style="max-height:640px"><table class="rec compact"><thead><tr><th style="width:105px">최근 질문</th><th>질문</th><th style="width:70px">횟수</th><th style="width:130px">사유</th><th style="width:90px">상태</th>' + (w ? '<th style="width:150px"></th>' : '') + '</tr></thead><tbody>' +
+        (gs.length ? gs.map(function(g, i){
+          var x = g.items[0], rs = BOT_REASON[x.reason] || [x.reason || "-", "neutral"], done = g.items.every(function(y){ return y.handled; });
+          var ans = x.bot_answer ? '<details style="margin-top:4px"><summary class="hint" style="font-size:11.5px;cursor:pointer">챗봇이 보여 준 답</summary><div class="hint" style="white-space:pre-wrap;font-size:12px">' + esc(x.bot_answer) + '</div></details>' : '';
+          var others = g.items.length > 1 ? '<details style="margin-top:4px"><summary class="hint" style="font-size:11.5px;cursor:pointer">비슷한 질문 ' + (g.items.length - 1) + '건</summary><ul class="hint" style="font-size:12px;margin:4px 0;padding-left:18px">' + g.items.slice(1, 21).map(function(y){ return '<li>' + esc(y.question) + ' <span style="opacity:.7">(' + dt(y) + ')</span></li>'; }).join("") + '</ul></details>' : '';
+          return '<tr><td class="mono" style="font-size:12px">' + dt(x) + '</td><td style="white-space:normal;min-width:220px">' + esc(x.question) + ans + others + '</td><td class="num">' + g.items.length + '</td>' +
+            '<td><span class="badge ' + rs[1] + '">' + esc(rs[0]) + '</span></td><td>' + (done ? '<span class="badge good">처리 완료</span>' + (x.handled_by ? '<div class="hint" style="font-size:11px">' + esc(x.handled_by) + '</div>' : '') : '<span class="badge warn">미처리</span>') + '</td>' +
+            (w ? '<td><div style="display:flex;flex-wrap:wrap;gap:4px">' + (done ? '<button class="btn sm" data-bmu="' + i + '">되돌리기</button>' : '<button class="btn sm primary" data-bmf="' + i + '">FAQ로 등록</button><button class="btn sm" data-bmd="' + i + '">처리 완료</button>') + '<button class="btn sm ghost" data-bmx="' + i + '" title="기록 삭제">삭제</button></div></td>' : '') + '</tr>';
+        }).join("") : '<tr><td colspan="' + (w ? 6 : 5) + '" class="hint" style="text-align:center;padding:24px">' + (botMissFilter === "open" ? "미처리 질문이 없습니다." : "해당하는 질문이 없습니다.") + '</td></tr>') +
+        '</tbody></table></div></section>';
+      $("#bmSel").onchange = function(e){ botMissFilter = e.target.value; draw(); };
+      $("#bmQ").addEventListener("input", function(e){ botMissQ = e.target.value; var pos = e.target.selectionStart; draw(); var q = $("#bmQ"); q.focus(); q.setSelectionRange(pos, pos); });
+      function ids(i){ return gs[+i].items.map(function(y){ return y.id; }); }
+      function setLocal(list, v){ all.forEach(function(y){ if (list.indexOf(y.id) >= 0){ y.handled = v; y.handled_by = v ? me.name : null; } }); }
+      $all("[data-bmf]", host).forEach(function(b){ b.onclick = function(){
+        var g = gs[+b.dataset.bmf], list = ids(b.dataset.bmf);
+        openFaq({ question: g.items[0].question, source: "반복 문의", kind: "FAQ 미수록", status: "완료", detail: "FAQ 챗봇 미답변 질문 (" + g.items.length + "회)", _missIds: list }, function(){ setLocal(list, true); logp("faq", "chatmiss", "FAQ 등록: " + g.items[0].question); draw(); });
+      }; });
+      $all("[data-bmd]", host).forEach(function(b){ b.onclick = async function(){ var list = ids(b.dataset.bmd); if (await setBotMissHandled(list, true)){ setLocal(list, true); logp("faq", "chatmiss", "처리 완료: " + gs[+b.dataset.bmd].items[0].question); draw(); } }; });
+      $all("[data-bmu]", host).forEach(function(b){ b.onclick = async function(){ var list = ids(b.dataset.bmu); if (await setBotMissHandled(list, false)){ setLocal(list, false); draw(); } }; });
+      $all("[data-bmx]", host).forEach(function(b){ b.onclick = async function(){
+        var g = gs[+b.dataset.bmx], list = ids(b.dataset.bmx);
+        if (!confirm("이 질문 기록 " + list.length + "건을 삭제할까요? 되돌릴 수 없습니다.")) return;
+        var x = await sb.from("portal_chat_misses").delete().in("id", list).select("id");
+        if (x.error || !x.data || !x.data.length){ alert("삭제하지 못했습니다" + (x.error ? ": " + x.error.message : ". FAQ 쓰기 권한을 확인하세요.")); return; }
+        all = all.filter(function(y){ return list.indexOf(y.id) < 0; }); logp("faq", "chatmiss", "삭제: " + g.items[0].question); draw();
+      }; });
+    }
+    draw();
+  }
   function renderFaqPage(arg){
-    var openId = arg && arg !== "list" && arg !== "dash" ? arg : null;
-    faqTab = arg === "list" || openId ? "list" : "dash";
+    var openId = arg && arg !== "list" && arg !== "dash" && arg !== "bot" ? arg : null;
+    faqTab = arg === "bot" ? "bot" : arg === "list" || openId ? "list" : "dash";
     if (openId){ faqCat = "전체"; faqQ = ""; faqKind = ""; faqType = ""; faqStatus = ""; faqAns = ""; faqSrc = ""; }
     app.innerHTML = shell('<div class="cat-head"><div class="crumb"><a href="#/">홈</a> › FAQ</div><h1><span>💬</span>FAQ</h1><p class="hint" style="margin:4px 0 14px;font-size:13px">자주 묻는 문의와 답변을 모으고, 카테고리별·기간별 문의 현황을 분석합니다. FAQ를 추가하거나 고치면 대시보드가 바로 갱신됩니다.</p></div>' +
       '<div class="cat-wrap"><aside class="side"><div class="side-title">FAQ</div>' +
-      '<a class="side-link' + (faqTab === "dash" ? " on" : "") + '" href="#/faq">📊 FAQ 대시보드</a><a class="side-link' + (faqTab === "list" ? " on" : "") + '" href="#/faq/list">📋 FAQ 목록 <span class="hint" style="margin-left:auto;font-size:11.5px">' + S.faq.length + '</span></a></aside>' +
+      '<a class="side-link' + (faqTab === "dash" ? " on" : "") + '" href="#/faq">📊 FAQ 대시보드</a><a class="side-link' + (faqTab === "list" ? " on" : "") + '" href="#/faq/list">📋 FAQ 목록 <span class="hint" style="margin-left:auto;font-size:11.5px">' + S.faq.length + '</span></a>' +
+      '<a class="side-link' + (faqTab === "bot" ? " on" : "") + '" href="#/faq/bot">🤖 챗봇 미답변 <span class="hint" id="botMissN" style="margin-left:auto;font-size:11.5px"></span></a></aside>' +
       '<div class="cat-main" id="fqMain"></div></div>', "FAQ");
     wireShell();
     drawFaqPage();
@@ -1222,6 +1302,8 @@
   function goFaqList(){ if (location.hash === "#/faq/list") drawFaqPage(); else location.hash = "#/faq/list"; }
   function drawFaqPage(){
     var host = $("#fqMain"); if (!host) return;
+    if (faqTab === "bot"){ drawBotMisses(host); return; }
+    loadBotMissCount();
     var w = can("home.faq", "write"), from = periodStart(faqPeriod);
     var dated = S.faq.filter(function(f){ return !!faqDate(f); });
     var inP = S.faq.filter(function(f){ var d = faqDate(f); return !from || (d && d >= from); });
