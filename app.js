@@ -2094,7 +2094,10 @@
   var genF = {};
   function genFilter(k){ return genF[k] || (genF[k] = { q: "", type: "", org: "", team: "", st: "", ended: true }); }
   function pStatus(d){ var s = wtStatus(d); return s === "적용 중" ? "진행 중" : s; }
-  function genStatus(def, d){ var g = def.gen; if (g.status === "period") return pStatus(d); if (g.status) return d[g.status] || "-"; return ""; }
+  // 기준일(휴가·휴직 목록): 그 날짜 기준으로 진행 중·예정·종료를 다시 계산(저장값은 바꾸지 않음)
+  var genRef = "";
+  function pStatusAt(d, ref){ if (d.prior) return "입사 전"; if (d.start && d.start > ref) return "예정"; if (d.end && d.end < ref) return "종료"; if (!d.end && d.ended) return "종료"; return d.start ? "진행 중" : pStatus(d); }
+  function genStatus(def, d){ var g = def.gen; if (g.status === "period") return genRef ? pStatusAt(d, genRef) : pStatus(d); if (g.status) return d[g.status] || "-"; return ""; }
   function stCls(s){ return /종료|종결|완료|시행$|현행 유지|입사 전/.test(s) ? "neutral" : /예정|접수|입법예고|승인 대기|주소 필요|검토 중|미해결|백로그|요청/.test(s) ? "warn" : /실패|해당\(인정\)/.test(s) ? "danger" : "good"; }
   function fLabel(def, k){ for (var i = 0; i < def.fields.length; i++) if (def.fields[i][0] === k) return def.fields[i][1]; return k; }
   function genCell(def, k, d){
@@ -2122,11 +2125,12 @@
     try { await loadRecs(c.id, def.menu); } catch(err){ host.innerHTML = '<div class="banner danger">불러오지 못했습니다: ' + esc(err.message) + '</div>'; return; }
     if (!$(hostSel || "#cm")) return;
     if (g.stats && (g.statsFirst ? sub !== "list" : sub === "stats")){ drawGenStats(c, defKey, host); return; }
+    var refOn = defKey === "leave" || defKey === "absence"; genRef = refOn ? f.ref || "" : "";
     issReset(); var all = genRows(c, def), w = can(key, "write"), issOn = g.cols.indexOf("_limit") >= 0;
     var types = g.typeF ? (def.fields.filter(function(x){ return x[0] === g.typeF; })[0][3] || []) : [];
     var byType = tally(all, function(x){ return String(x.data[g.typeF] || "").split(",").map(function(s){ return s.trim(); }).filter(Boolean); });
     var shownTypes = types.filter(function(t){ return byType[t]; }); Object.keys(byType).forEach(function(t){ if (shownTypes.indexOf(t) < 0) shownTypes.push(t); });
-    var prog = {}; if (g.status === "period") all.forEach(function(x){ var t = x.data[g.typeF] || "(미기재)", o = prog[t] = prog[t] || { n: 0, on: 0, pl: 0, prior: 0 }; if (x.data.prior){ o.prior++; return; } o.n++; var s = pStatus(x.data); if (s === "진행 중") o.on++; else if (s === "예정") o.pl++; });
+    var prog = {}; if (g.status === "period") all.forEach(function(x){ var t = x.data[g.typeF] || "(미기재)", o = prog[t] = prog[t] || { n: 0, on: 0, pl: 0, prior: 0 }; if (x.data.prior){ o.prior++; return; } o.n++; var s = genStatus(def, x.data); if (s === "진행 중") o.on++; else if (s === "예정") o.pl++; });
     var hasOrg = def.fields.some(function(x){ return x[0] === "org"; }), hasTeam = def.fields.some(function(x){ return x[0] === "team"; });
     var orgs = [], teams = [], sts = [];
     all.forEach(function(x){ var d = x.data; if (d.org && orgs.indexOf(d.org) < 0) orgs.push(d.org); if (d.team && (!f.org || d.org === f.org) && teams.indexOf(d.team) < 0) teams.push(d.team); var s = genStatus(def, d); if (s && sts.indexOf(s) < 0) sts.push(s); });
@@ -2135,22 +2139,26 @@
       (g.hint ? '<div class="hint" style="font-size:12.5px;margin:-4px 0 12px">' + g.hint + ' 행을 누르면 세부 내용이 열립니다.</div>' : '') +
       (shownTypes.length ? '<div class="mini-stats">' + shownTypes.map(function(t){ var pc2 = g.status === "period" ? prog[t] || { on: 0, pl: 0, n: 0 } : null;
         return '<button class="ms ms-btn' + (f.type === t ? " on" : "") + '" data-ft="' + esc(t) + '">' + esc(t) + '<b>' + (pc2 ? pc2.n : byType[t] || 0) + (pc2 ? '<small style="font-size:11px;font-weight:600;margin-left:2px">건</small>' : '') + '</b>' +
-          (pc2 ? '<small class="hint" style="display:block;font-size:10.5px;font-weight:500">진행 ' + pc2.on + ' · 예정 ' + pc2.pl + (pc2.prior ? ' · 입사 전 ' + pc2.prior : '') + '</small>' : '') + '</button>'; }).join("") + (issOn && linkReady() ? issueBtn(issueCount(key, all), f.iss) : '') + '</div>' : '') +
+          (pc2 ? '<small class="hint" style="display:block;font-size:10.5px;font-weight:500">' + (genRef ? md(genRef) + ' ' : '') + '진행 ' + pc2.on + ' · 예정 ' + pc2.pl + (pc2.prior ? ' · 입사 전 ' + pc2.prior : '') + '</small>' : '') + '</button>'; }).join("") + (issOn && linkReady() ? issueBtn(issueCount(key, all), f.iss) : '') + '</div>' : '') +
       '<div class="rec-tools">' + (def.fields.some(function(z){ return z[0] === "prior"; }) ? '<label class="hint" style="font-size:12.5px;display:inline-flex;gap:4px;align-items:center"><input type="checkbox" id="gHidePrior"' + (f.hidePrior ? " checked" : "") + '>입사 전 이력 숨기기</label>' : '') + (g.groups ? '<select id="gGrp"><option value="">전체 제도</option>' + g.groups.map(function(z){ return '<option' + (z[0] === f.grp ? " selected" : "") + '>' + esc(z[0]) + '</option>'; }).join("") + '</select>' : '') + (hasOrg ? '<select id="gOrg"><option value="">전체 소속</option>' + orgs.map(function(o){ return '<option' + (o === f.org ? " selected" : "") + '>' + esc(o) + '</option>'; }).join("") + '</select>' : '') +
       (hasTeam ? '<select id="gTeam"><option value="">전체 팀</option>' + teams.map(function(t){ return '<option' + (t === f.team ? " selected" : "") + '>' + esc(t) + '</option>'; }).join("") + '</select>' : '') +
       (g.status ? '<select id="gSt"><option value="">전체 상태</option>' + sts.map(function(s){ return '<option' + (s === f.st ? " selected" : "") + '>' + esc(s) + '</option>'; }).join("") + '</select>' : '') +
+      (refOn ? '<span class="ov-per ref-box" title="이 날짜 기준으로 진행 중·예정·종료를 계산합니다"><span class="hint">기준일</span><input type="date" id="gRef" value="' + esc(f.ref || "") + '">' +
+        [["진행 중", "진행 중"], ["예정", "예정"], ["종료", "종료"], ["", "전체"]].map(function(v){ return '<button type="button" class="btn sm' + (f.ref && (f.st || "") === v[0] ? " primary" : "") + '" data-gref="' + v[0] + '">' + v[1] + '</button>'; }).join("") +
+        (f.ref ? '<button type="button" class="btn sm ghost" id="gRefX" title="오늘 기준으로 돌아가기">✕</button>' : '') + '</span>' : '') +
       (g.periodSel ? '<span class="ov-per"><span class="hint">' + esc(fLabel(def, g.sort || "start")) + '</span><input type="date" id="gFrom" value="' + esc(f.from || "") + '"><span>~</span><input type="date" id="gTo" value="' + esc(f.to || "") + '"><button type="button" class="btn sm" data-gper="y">올해</button><button type="button" class="btn sm" data-gper="3m">최근 3개월</button><button type="button" class="btn sm" data-gper="">전체</button></span>' : '') +
       (g.yearSel ? '<select id="gYear"><option value="">전체 연도</option>' + ovUniq(all.map(function(x){ return String(x.data[g.sort || "start"] || "").slice(0, 4); }).filter(function(y){ return /^\d{4}$/.test(y); })).reverse().map(function(y){ return '<option value="' + y + '"' + (y === f.year ? " selected" : "") + '>' + y + '년</option>'; }).join("") + '</select>' : '') +
       (g.typeSel ? '<select id="gType"><option value="">전체 ' + esc(genColLabel(def, g.typeF)) + '</option>' + shownTypes.map(function(t){ return '<option' + (t === f.type ? " selected" : "") + '>' + esc(t) + '</option>'; }).join("") + '</select>' : '') +
       (g.sortOpts ? '<select id="gSort" title="정렬 순서">' + [["", esc(fLabel(def, g.sort || "start")) + " 최신순"]].concat(g.sortOpts.map(function(k){ return [k, esc(genColLabel(def, k)) + "별"]; })).map(function(o){ return '<option value="' + o[0] + '"' + ((f.sortBy || "") === o[0] ? " selected" : "") + '>정렬: ' + o[1] + '</option>'; }).join("") + '</select>' : '') +
       (issOn && f.iss ? issueLvSel(f, issueCount(key, all)) : '') + '<input type="search" id="gQ" placeholder="검색" value="' + esc(f.q) + '"><span class="grow"></span><span class="hint" id="gCnt" style="font-size:12px"></span>' +
-      '<button class="btn sm" id="gCsv">CSV 내려받기</button>' + (w ? '<button class="btn sm primary" id="gAdd">+ ' + esc(def.noun) + ' 추가</button>' : '') + '</div><div id="gTbl"></div>';
+      '<button class="btn sm" id="gCsv">CSV 내려받기</button>' + (w ? '<button class="btn sm primary" id="gAdd">+ ' + esc(def.noun) + ' 추가</button>' : '') + '</div>' + (refOn ? '<div id="gRefSum"></div>' : '') + '<div id="gTbl"></div>';
     var list = [];
     function rer(){ renderGen(c, defKey, sub, hostSel); }
-    function draw(){
+    function draw(){ genRef = refOn ? f.ref || "" : ""; try { draw0(); } finally { genRef = ""; } }
+    function draw0(){
       var q = f.q.trim();
       var grpT = f.grp && g.groups ? (g.groups.filter(function(z){ return z[0] === f.grp; })[0] || [0, null])[1] : null;
-      list = all.filter(function(x){ var d = x.data; return (!issOn || issueMatch(key, x, f)) && (!f.hidePrior || !d.prior) && (!grpT || grpT.indexOf(d[g.typeF]) >= 0) && (!f.type || String(d[g.typeF] || "").split(",").map(function(s){ return s.trim(); }).indexOf(f.type) >= 0) && (!f.org || d.org === f.org) && (!f.team || d.team === f.team) && (!f.st || genStatus(def, d) === f.st) &&
+      list = all.filter(function(x){ var d = x.data; return (!issOn || issueMatch(key, x, f)) && (!f.hidePrior || !d.prior) && (!grpT || grpT.indexOf(d[g.typeF]) >= 0) && (!f.type || String(d[g.typeF] || "").split(",").map(function(s){ return s.trim(); }).indexOf(f.type) >= 0) && (!f.org || d.org === f.org) && (!f.team || d.team === f.team) && (refOn || !f.st || genStatus(def, d) === f.st) &&
         (!f.year || String(d[g.sort || "start"] || "").slice(0, 4) === f.year) &&
         (!f.from || String(d[g.sort || "start"] || "") >= f.from) && (!f.to || (d[g.sort || "start"] && String(d[g.sort || "start"]) <= f.to)) &&
         (!q || def.fields.map(function(z){ return d[z[0]]; }).join(" ").indexOf(q) >= 0); })
@@ -2158,6 +2166,11 @@
           if (f.sortBy){ var sb2 = f.sortBy, va = sb2 === "_status" ? genStatus(def, a.data) : String(a.data[sb2] || ""), vb = sb2 === "_status" ? genStatus(def, b.data) : String(b.data[sb2] || "");
             if (va !== vb){ if (!va) return 1; if (!vb) return -1; var fk = sb2 === "_status" ? g.status : sb2, opts = (def.fields.filter(function(z){ return z[0] === fk; })[0] || [])[3]; if (Array.isArray(opts)){ var ia = opts.indexOf(va), ib = opts.indexOf(vb); if (ia >= 0 && ib >= 0) return ia - ib; } return va.localeCompare(vb); } }
           return String(b.data[k] || "").localeCompare(String(a.data[k] || "")) || String(a.data[g.nameF] || "").localeCompare(String(b.data[g.nameF] || "")); });
+      if (refOn){ var list0 = list, refD = f.ref || todayStr(); if (f.st) list = list0.filter(function(x){ return genStatus(def, x.data) === f.st; });
+        var on = list0.filter(function(x){ return genStatus(def, x.data) === "진행 중"; }), pl = list0.filter(function(x){ return genStatus(def, x.data) === "예정"; }), bt = tally(on, function(x){ return [x.data[g.typeF] || "(미기재)"]; });
+        $("#gRefSum").innerHTML = '<div class="banner ' + (f.ref ? "info" : "") + ' ref-sum"><b>' + esc(refD) + (f.ref ? '' : '(오늘)') + ' 기준</b> ' + (defKey === "absence" ? "휴직" : "휴가") + ' 중 <b>' + on.length + '</b>건 · 예정 <b>' + pl.length + '</b>건' +
+          (on.length ? ' <span class="hint">(' + Object.keys(bt).sort(function(a, b){ return bt[b] - bt[a]; }).map(function(t){ return esc(t) + ' ' + bt[t]; }).join(" · ") + ')</span>' : '') +
+          (f.org || f.team || f.type || f.grp ? ' <span class="hint">· 필터: ' + esc([f.grp, f.type, f.org, f.team].filter(Boolean).join(" / ")) + '</span>' : '') + '</div>'; }
       $("#gCnt").textContent = list.length + "건";
       var cols2 = g.cols.concat(issOn && f.iss ? ["_issue"] : []);
       function cell(k, x){ if (k === "_issue") return issueBadges(recIssues(key, x)); if (k === "_linked"){ var lk = caseLinksOf(x), n = lk.mine.length + lk.back.length; return n ? '<span class="badge info" title="' + esc(lk.mine.concat(lk.back).map(function(y){ return y.data.target; }).join(", ")) + '">' + n + '건</span>' : ''; } var h2 = genCell(def, k, x.data); return issOn && k === g.nameF ? h2 + orgChangedBadge(nm(x.data)) : h2; }
@@ -2176,6 +2189,9 @@
     if ($("#gOrg")) $("#gOrg").onchange = function(e){ f.org = e.target.value; f.team = ""; rer(); };
     if ($("#gTeam")) $("#gTeam").onchange = function(e){ f.team = e.target.value; draw(); };
     if ($("#gSt")) $("#gSt").onchange = function(e){ f.st = e.target.value; draw(); };
+    if ($("#gRef")) $("#gRef").onchange = function(e){ f.ref = e.target.value; if (f.ref && !f.st) f.st = "진행 중"; rer(); };
+    $all("[data-gref]", host).forEach(function(b){ b.onclick = function(){ if (!f.ref) f.ref = todayStr(); f.st = b.dataset.gref; rer(); }; });
+    if ($("#gRefX")) $("#gRefX").onclick = function(){ f.ref = ""; f.st = ""; rer(); };
     if ($("#gYear")) $("#gYear").onchange = function(e){ f.year = e.target.value; draw(); };
     if ($("#gFrom")) $("#gFrom").onchange = function(e){ f.from = e.target.value; draw(); };
     if ($("#gTo")) $("#gTo").onchange = function(e){ f.to = e.target.value; draw(); };
@@ -2183,8 +2199,9 @@
     if ($("#gType")) $("#gType").onchange = function(e){ f.type = e.target.value; rer(); };
     if ($("#gSort")) $("#gSort").onchange = function(e){ f.sortBy = e.target.value; draw(); };
     $("#gQ").addEventListener("input", function(e){ f.q = e.target.value; draw(); });
-    $("#gCsv").onclick = function(){ downloadCsv(def.title, def.fields.map(function(z){ return [z[1], function(x){ return x.data[z[0]]; }]; }).concat(g.status ? [["상태", function(x){ return genStatus(def, x.data); }]] : []).concat(issOn ? [["이상 사유", function(x){ return recIssues(key, x).map(function(i){ return issueCat(i.t) + ": " + i.t; }).join(" / "); }]] : []), list); };
+    $("#gCsv").onclick = function(){ genRef = refOn ? f.ref || "" : ""; try { downloadCsv(def.title + (genRef ? "_" + genRef + "기준" : ""), (genRef ? [["기준일", function(){ return genRef; }]] : []).concat(def.fields.map(function(z){ return [z[1], function(x){ return x.data[z[0]]; }]; })).concat(g.status ? [[genRef ? "상태(기준일)" : "상태", function(x){ return genStatus(def, x.data); }]] : []).concat(issOn ? [["이상 사유", function(x){ return recIssues(key, x).map(function(i){ return issueCat(i.t) + ": " + i.t; }).join(" / "); }]] : []), list); } finally { genRef = ""; } };
     if ($("#gAdd")) $("#gAdd").onclick = function(){ openRecord(c, defKey, null, rer); };
+    genRef = "";
   }
   function fileSafeExt(name){ return ((String(name).split(".").pop() || "bin").toLowerCase().replace(/[^a-z0-9]/g, "")) || "bin"; }
   async function uploadRecFile(c, def, x, file){
