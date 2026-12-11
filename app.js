@@ -540,7 +540,7 @@
       '<a class="brand" href="#/"><img src="' + (window.LOGO_SRC || "") + '" alt="ConnectWave"><span class="sep"></span><span class="nm">HRM 노무관리파트 업무포털</span></a>' +
       (area ? '<span class="hd-area">› ' + esc(area) + '</span><a class="btn sm" href="#/" style="margin-left:8px">🏠 업무포털 홈</a>' : '') +
       '<div class="hd-r">' + (isAdmin() && area !== "권한 관리" ? '<a class="btn sm ghost" href="#/admin">권한 관리</a>' : '') +
-      '<span class="who" title="' + esc(me.email) + '">' + esc(me.name) + (me.team ? " · " + esc(me.team) : "") + '</span>' + (can("att.automail", "read") ? '<button type="button" class="hd-ic" id="amIc" title="자동 메일">📨<b class="hd-badge" id="amBadge" hidden></b></button>' : '') + '<button type="button" class="hd-ic bear" id="megaBtn" title="전체 메뉴">🐻<span>전체 메뉴</span></button><button class="btn sm ghost" id="pwChg" title="내 로그인 비밀번호 바꾸기">비밀번호 변경</button><button class="btn sm" id="logout">로그아웃</button></div>' +
+      '<span class="who" title="' + esc(me.email) + '">' + esc(me.name) + (me.team ? " · " + esc(me.team) : "") + '</span>' + (can("att.automail", "read") ? '<button type="button" class="hd-ic" id="amIc" title="자동 메일">📨<b class="hd-badge" id="amBadge" hidden></b></button>' : '') + '<a class="hd-ic bear ask-ic" href="#/ask" title="질문하면 포털 자료를 표로 뽑아 줍니다">🔎<span>자료 뽑기</span></a><button type="button" class="hd-ic bear" id="megaBtn" title="전체 메뉴">🐻<span>전체 메뉴</span></button><button class="btn sm ghost" id="pwChg" title="내 로그인 비밀번호 바꾸기">비밀번호 변경</button><button class="btn sm" id="logout">로그아웃</button></div>' +
       '</div></header>' + inner;
   }
   function wireShell(){ var b = $("#logout"); if (b) b.onclick = async function(){ await sb.auth.signOut(); me = null; location.hash = "#/"; renderLogin(); }; var pw = $("#pwChg"); if (pw) pw.onclick = openPwChange;
@@ -571,8 +571,213 @@
     else if (p[0] === "overview" && canChg()){ renderOverview(p[1]); }
     else if (p[0] === "automail" && can("att.automail", "read")){ renderAutoMailPage(p[1]); }
     else if (p[0] === "staff" && can("home.staff", "read")){ renderStaff(); }
+    else if (p[0] === "ask"){ renderAsk(); return; }
     else renderHome();
     wireShell();
+  }
+
+  /* =====================================================================
+     자료 뽑기 (#/ask) — 평소 말투 질문 → AI가 조회 조건(JSON)만 만들고 → 조회는 이 화면에서 권한대로
+     AI에는 질문·오늘 날짜·자료 목록(칸 이름·선택지·조직 이름)만 보낸다. 직원 이름·기록 내용은 보내지 않는다.
+     ===================================================================== */
+  var ASK = { q: "", spec: null, res: null, busy: false, err: "", data: null, sent: null };
+  var ASK_SKIP = { textarea: 1, caselinks: 1, stepsel: 1 };
+  var ASK_ORGISH = { org: 1, team: 1, dept: 1, division: 1, hq: 1, office: 1, part: 1, company: 1, site: 1, utype: 1, position: 1, rank: 1, quarter: 1, ym: 1 };
+  var ASK_OPS = { eq: "=", "in": "=", not_in: "≠", contains: "포함", gte: "≥", lte: "≤", empty: "비어 있음", not_empty: "값 있음" };
+  var ASK_PM = { overlap: "기간 겹침", active_on: "기준일 진행 중", start_in: "시작일", end_in: "종료일" };
+  function askQuarterRange(q){ var m = /^(\d{4})\s*-?\s*([1-4])\s*Q$/i.exec(String(q || "").trim()); if (!m) return null; var y = +m[1], s = (+m[2] - 1) * 3; return [y + "-" + pad(s + 1) + "-01", ymd(new Date(y, s + 3, 0))]; }
+  function askLabel(l){ l = String(l || ""); return l.length > 12 ? l.replace(/\s*\(.*$/, "").trim() || l : l; }
+  function askDefs(){
+    function gen(id, cat, menu, def, list, dflt, note){
+      var keys = def.fields.map(function(f){ return f[0]; }), hasS = keys.indexOf("start") >= 0;
+      return { id: id, key: cat + "." + menu, title: def.title, note: note || "", href: "#/c/" + cat + "/" + menu,
+        fields: def.fields.filter(function(f){ return !ASK_SKIP[f[2]] && f[0] !== "email"; }).map(function(f){ return [f[0], askLabel(f[1]), f[2] === "multi" ? "select" : f[2], Array.isArray(f[3]) ? f[3].filter(Boolean) : null]; }),
+        period: hasS ? ["start", keys.indexOf("end") >= 0 ? "end" : "start"] : null,
+        cols: def.gen && def.gen.cols ? [].concat.apply([], def.gen.cols.map(function(k){ return k === "_period" ? ["start", "end"] : k; })).filter(function(k){ return k[0] !== "_" || k === "_status"; }) : null,
+        status: def.gen && def.gen.status === "period" ? function(d, p){ return p && p.mode === "active_on" && p.from ? pStatusAt(d, p.from) : pStatus(d); } : (list === "worktype" || list === "exception") ? function(d){ return wtStatus(d); } : null,
+        load: async function(){ var r = await loadRecs(cat, menu); return r.filter(function(x){ return !list || (x.data.list || dflt || "") === list; }).map(function(x){ return x.data; }); } };
+    }
+    var L = [
+      gen("leave", "leave", "status", REC_DEF.leave, null, null, "연차 외 휴가(출산전후휴가·배우자 출산휴가·유산사산·난임·가족돌봄·병가·무급·공가 등). 기간: start~end."),
+      gen("absence", "absence", "status", REC_DEF.absence, null, null, "휴직(육아휴직 계열·가족돌봄휴직·질병휴직·무급휴직). 기간: start~end, 복직일 return_date."),
+      gen("worktypes", "att", "worktypes", REC_DEF.worktypes, "worktype", "worktype", "근무형태(근로시간 단축자·단시간·고정근무·모바일 출퇴근·재택 예외). 기간: start~end."),
+      gen("exceptions", "att", "worktypes", REC_DEF.exceptions, "exception", "worktype", "근무형태 예외 이력(새벽·야간, 시간외근로 예외 등). 기간: start~end."),
+      gen("cases", "case", "cases", REC_DEF.cases, null, null, "사건(괴롭힘·성희롱·비위·노동위원회·산재). start=접수일, end=종결일."),
+      gen("discipline", "case", "discipline", REC_DEF.discipline, null, null, "징계·포상 이력."),
+      gen("agenda", "council", "agenda", REC_DEF.agenda, null, null, "노사협의회 안건."),
+      gen("safety", "safety", "status", REC_DEF.safety, null, null, "산업안전보건 관리 항목."),
+      gen("opinions", "advice", "opinions", REC_DEF.opinions, null, null, "노무 검토 의견."),
+      gen("advance", "leave", "annual", REC_DEF.advance, "advance", null, "연차 선부여. start~end=사용 기한.")
+    ];
+    var v = gen("violations", "att", "violations", REC_DEF.violations, null, null, "분기별 근태 위반 조치 대상(분기 합계: 지각 횟수 late, 의무근로 미달 시간 short_h, 누락 횟수 missing). 분기 quarter 예: 2026-3Q. 기간 조건은 분기 시작~끝으로 판단.");
+    v.period = ["_from", "_to"]; v.fields.push(["_from", "분기 시작일", "date", null], ["_to", "분기 종료일", "date", null]);
+    v.cols = ["quarter", "name", "dept", "rank", "late", "short_h", "missing", "status"];
+    var vload = v.load; v.load = async function(){ return (await vload()).map(function(d){ var r = askQuarterRange(d.quarter); return Object.assign({}, d, r ? { _from: r[0], _to: r[1] } : {}); }); };
+    L.push(v);
+    L.push({ id: "attmonth", key: "att.violations", title: "근태 월별 점검 결과", href: "#/c/att/violations",
+      note: "근태 위반자 관리에 월별로 올린 점검 결과(제외 처리한 행은 뺌). kind가 의무 근로시간 미달·최대 근로시간 초과면 월 단위(short_h·over_h 시간), 지각·출퇴근 체크 누락이면 일 단위(date). 기간 조건은 월 시작~끝(일 단위는 그날)로 판단. 사람별 합계는 group_by [name, dept] + sum [short_h].",
+      fields: [["ym", "연월", "text"], ["kind", "구분", "select", ["의무 근로시간 미달", "최대 근로시간 초과", "지각", "출퇴근 체크 누락"]], ["name", "성명", "text"], ["dept", "부서", "text"], ["site", "사업장", "text"], ["date", "근무일", "date"],
+        ["actual", "실근로(h)", "number"], ["adj", "보정 후(h)", "number"], ["base", "기준(h)", "number"], ["short_h", "미달(h)", "number"], ["over_h", "초과(h)", "number"], ["late", "지각시간", "text"], ["start", "시작일", "date"], ["end", "종료일", "date"]],
+      period: ["start", "end"], cols: ["ym", "kind", "name", "dept", "date", "short_h", "over_h", "late"],
+      load: async function(){ if (ASK.att) return ASK.att; var r = await sb.from("portal_att_months").select("year,month,site,late,missing,under,over"); if (r.error) throw r.error; var out = [];
+        (r.data || []).forEach(function(m){ var ym = m.year + "-" + pad(m.month), s = ym + "-01", e = ymd(new Date(m.year, m.month, 0));
+          ["under", "over", "late", "missing"].forEach(function(k){ live(m[k]).forEach(function(x){ var d = Object.assign({}, x, { ym: ym, kind: RES_DEF[k][0], site: m.site }); delete d.k; delete d.ex;
+            if (d.date){ d.start = d.end = String(d.date).slice(0, 10); } else { d.start = s; d.end = e; } out.push(d); }); }); });
+        ASK.att = out; return out; } });
+    L.push({ id: "staff", key: "home.staff", title: "재직자 현황", href: "#/staff", note: "인원 현황(재직·퇴사). _st 상태, join 입사일, last_day 마지막 근로일. 기간 조건 없음(날짜는 filters gte/lte로).",
+      fields: STAFF_COLS.map(function(c){ return c[0] === "_st" ? ["_st", "상태", "select", ["재직", "휴직", "퇴직"]] : [c[0], c[1], c[0] === "join" || c[0] === "last_day" ? "date" : "text"]; }), period: null,
+      cols: ["_st", "emp_id", "target", "org", "team", "position", "join", "last_day"],
+      load: async function(){ await loadRecs("home", "staff"); return staffRecs().map(function(x){ return Object.assign({}, x.data, { _st: staffStatus(x.data) }); }); } });
+    return L.filter(function(s){ return can(s.key, "read"); });
+  }
+  function askVal(d, k){ var v = d[k]; return v == null ? "" : Array.isArray(v) ? v.join(", ") : String(v).trim(); }
+  function askCmp(a, b){ var re = /^-?\d+(\.\d+)?$/; if (re.test(a) && re.test(b)) return parseFloat(a) - parseFloat(b); return a < b ? -1 : a > b ? 1 : 0; }
+  function askTest(d, f){
+    var v = askVal(d, f.field), vs = (f.values || []).map(function(s){ return String(s).trim(); }), parts = v.split(/\s*,\s*/);
+    function hit(x){ return x === v || parts.indexOf(x) >= 0 || (f.field === "_st" && v.indexOf(x) === 0); }
+    switch (f.op){
+      case "eq": case "in": return vs.some(hit);
+      case "not_in": return !vs.some(hit);
+      case "contains": return vs.some(function(x){ return v.toLowerCase().indexOf(x.toLowerCase()) >= 0; });
+      case "gte": return v !== "" && askCmp(v, vs[0] || "") >= 0;
+      case "lte": return v !== "" && askCmp(v, vs[0] || "") <= 0;
+      case "empty": return v === "";
+      case "not_empty": return v !== "";
+    }
+    return true;
+  }
+  function askInPeriod(d, src, p){
+    if (!p || p.mode === "none" || !src.period) return true;
+    if (d.prior) return false; // 입사 전(타사) 사용 기록은 기간 조회에서 뺀다
+    var s = askVal(d, src.period[0]), e0 = askVal(d, src.period[1]), e = e0 || (d.ended ? s : "9999-12-31");
+    if (!s) return false;
+    var from = p.from || "0000-01-01", to = p.to || p.from || "9999-12-31";
+    if (p.mode === "overlap") return s <= to && e >= from;
+    if (p.mode === "active_on") return s <= from && e >= from && !(d.ended && !e0);
+    if (p.mode === "start_in") return s >= from && s <= to;
+    if (p.mode === "end_in") return !!e0 && e0 >= from && e0 <= to;
+    return true;
+  }
+  async function askData(){
+    if (ASK.data) return ASK.data;
+    var defs = askDefs(), rows = {};
+    await Promise.all(defs.map(async function(s){ try { rows[s.id] = await s.load(); } catch (e){ rows[s.id] = []; } }));
+    ASK.data = { defs: defs, rows: rows }; return ASK.data;
+  }
+  // AI에 보내는 자료 목록: 자료 이름·칸 이름·선택지, 조직·분기 같은 칸의 값 목록만(사람 이름·날짜·내용 없음)
+  function askCatalog(D){
+    return D.defs.map(function(s){ var rows = D.rows[s.id] || [];
+      return { id: s.id, title: s.title, note: s.note, period: s.period ? s.period.join("~") : "", fields: s.fields.map(function(f){
+        var vals = f[3] ? f[3].slice() : [];
+        if (!vals.length && ASK_ORGISH[f[0]]){ var seen = {}; rows.forEach(function(d){ var v = askVal(d, f[0]); if (v && v.length <= 40) seen[v] = 1; }); vals = Object.keys(seen).sort().slice(0, 80); }
+        return { key: f[0], label: f[1], type: f[2], values: vals }; }).concat(s.status ? [{ key: "_status", label: "상태", type: "select", values: ["예정", "진행 중", "적용 중", "종료"] }] : []) }; });
+  }
+  function askRun(spec, D){
+    var by = {}; D.defs.forEach(function(s){ by[s.id] = s; });
+    var rows = [], used = [], warn = [];
+    (spec.queries || []).forEach(function(q){
+      var src = by[q.source]; if (!src){ warn.push("볼 권한이 없거나 없는 자료: " + q.source); return; }
+      var known = {}; src.fields.forEach(function(f){ known[f[0]] = 1; }); known._status = 1;
+      var fl = (q.filters || []).filter(function(f){ if (known[f.field]) return true; warn.push(src.title + "에 「" + f.field + "」 칸이 없어 그 조건은 뺐습니다."); return false; });
+      (D.rows[src.id] || []).forEach(function(d0){ var d = Object.assign({}, d0); if (src.status) d._status = src.status(d, q.period);
+        if (!askInPeriod(d, src, q.period)) return; if (!fl.every(function(f){ return askTest(d, f); })) return; d._src = src.title; rows.push(d); });
+      if (used.indexOf(src) < 0) used.push(src);
+    });
+    var lab = { _src: "자료", _status: "상태", _count: "건수" }; used.forEach(function(s){ s.fields.forEach(function(f){ if (!lab[f[0]]) lab[f[0]] = f[1]; }); });
+    var gb = (spec.group_by || []).filter(function(k){ return lab[k]; }), sm = (spec.sum || []).filter(function(k){ return lab[k]; }), cols;
+    if (gb.length){
+      var g = {}, order = [];
+      rows.forEach(function(d){ var k = gb.map(function(c){ return askVal(d, c); }).join("\u0001"); if (!g[k]){ g[k] = { _count: 0 }; gb.forEach(function(c){ g[k][c] = askVal(d, c); }); sm.forEach(function(c){ g[k][c] = 0; }); order.push(k); }
+        g[k]._count++; sm.forEach(function(c){ g[k][c] = Math.round((g[k][c] + (parseFloat(askVal(d, c)) || 0)) * 100) / 100; }); });
+      rows = order.map(function(k){ return g[k]; }); cols = gb.concat(["_count"], sm);
+    } else {
+      cols = (spec.columns || []).filter(function(k){ return lab[k]; });
+      if (!cols.length){ cols = []; used.forEach(function(s){ (s.cols || s.fields.slice(0, 7).map(function(f){ return f[0]; })).forEach(function(k){ if (cols.indexOf(k) < 0 && lab[k]) cols.push(k); }); }); }
+      if (used.length > 1 && cols.indexOf("_src") < 0) cols.unshift("_src");
+    }
+    var sf = spec.sort && lab[spec.sort.field] ? spec.sort.field : (gb.length ? "_count" : (used[0] && used[0].period ? used[0].period[0] : "")), dir = spec.sort && spec.sort.field && lab[spec.sort.field] ? spec.sort.dir : (gb.length ? "desc" : "asc");
+    if (sf) rows.sort(function(a, b){ var r = askCmp(askVal(a, sf), askVal(b, sf)); return dir === "desc" ? -r : r; });
+    return { rows: rows, cols: cols, lab: lab, used: used, warn: warn };
+  }
+  function askHistKey(){ return "hrm-ask-" + (me && me.email || ""); }
+  function askStore(){ try { return JSON.parse(localStorage.getItem(askHistKey()) || "{}"); } catch (e){ return {}; } }
+  function askSave(o){ try { localStorage.setItem(askHistKey(), JSON.stringify(o)); } catch (e){} }
+  function askRemember(q, spec, fav){ var o = askStore(); o.recent = [q].concat((o.recent || []).filter(function(x){ return x !== q; })).slice(0, 8);
+    if (fav){ o.fav = (o.fav || []).filter(function(x){ return x.q !== q; }); o.fav.unshift({ q: q, spec: spec }); o.fav = o.fav.slice(0, 20); } askSave(o); }
+  function askChips(spec, D){
+    var by = {}; D.defs.forEach(function(s){ by[s.id] = s; });
+    return (spec.queries || []).map(function(q, qi){ var src = by[q.source], lab = {}; if (src) src.fields.forEach(function(f){ lab[f[0]] = f[1]; }); lab._status = "상태";
+      var h = '<div class="ask-q"><b class="ask-src">' + esc(src ? src.title : q.source) + '</b>';
+      (q.filters || []).forEach(function(f, fi){ h += '<span class="ask-chip">' + esc(lab[f.field] || f.field) + ' ' + ASK_OPS[f.op] + (f.values && f.values.length ? ' ' + esc(f.values.join(", ")) : '') + '<button type="button" data-xq="' + qi + '" data-xf="' + fi + '" title="이 조건 빼기">✕</button></span>'; });
+      if (q.period && q.period.mode !== "none"){ var one = q.period.mode === "active_on";
+        h += '<span class="ask-chip per">' + ASK_PM[q.period.mode] + ' <input type="date" data-pq="' + qi + '" data-pk="from" value="' + esc(q.period.from || "") + '">' + (one ? '' : ' ~ <input type="date" data-pq="' + qi + '" data-pk="to" value="' + esc(q.period.to || "") + '">') + '<button type="button" data-xp="' + qi + '" title="기간 조건 빼기">✕</button></span>'; }
+      if (!(q.filters || []).length && !(q.period && q.period.mode !== "none")) h += '<span class="hint">조건 없음(전체)</span>';
+      return h + '</div>'; }).join("");
+  }
+  async function renderAsk(){
+    app.innerHTML = shell('<div class="cat-head"><div class="crumb"><a href="#/">홈</a> › 자료 뽑기</div><h1><span>🔎</span>자료 뽑기</h1>' +
+      '<p class="hint" style="margin:4px 0 14px;font-size:13px">보고 싶은 자료를 평소 말투로 적으면 AI가 조회 조건으로 바꾸고, 이 화면에서 바로 표로 뽑습니다. AI에는 <b>질문과 자료·칸 이름 목록만</b> 보내고 직원 기록은 보내지 않습니다. 결과는 내 메뉴 권한 안에서만 나옵니다.</p></div>' +
+      '<div class="cat-wrap"><div class="cat-main ask"><form id="askF" class="ask-box"><textarea id="askQ" rows="2" maxlength="500" placeholder="예: 2026년 1월부터 11월까지 출산전후휴가·육아휴직 사용자 전체 현황">' + esc(ASK.q) + '</textarea><button class="btn primary" id="askGo">뽑기</button></form>' +
+      '<div class="ask-ex" id="askEx"></div><div id="askOut"></div></div></div>', "자료 뽑기");
+    wireShell();
+    var ex = ["CC사업부 육아휴직 현황", "2026-11-30 기준 휴직자 현황", "2026년 1월부터 11월까지 출산전후휴가·육아휴직 사용자 전체", "2026년 3분기 의무근로시간 미달자 명단", "올해 사업부별 휴가 유형별 건수", "현재 근로시간 단축 중인 사람"];
+    function drawEx(){ var o = askStore();
+      $("#askEx").innerHTML = '<span class="hint">예시</span>' + ex.map(function(q){ return '<button type="button" class="chip-btn" data-ex="' + esc(q) + '">' + esc(q) + '</button>'; }).join("") +
+        ((o.fav || []).length ? '<span class="ask-br"></span><span class="hint">⭐ 즐겨찾기</span>' + o.fav.map(function(f, i){ return '<span class="chip-btn fav"><button type="button" data-fav="' + i + '" title="AI를 다시 부르지 않고 저장한 조건으로 바로 뽑습니다">' + esc(f.q) + '</button><button type="button" data-fdel="' + i + '" title="즐겨찾기에서 빼기">✕</button></span>'; }).join("") : '') +
+        ((o.recent || []).length ? '<span class="ask-br"></span><span class="hint">최근</span>' + o.recent.map(function(q){ return '<button type="button" class="chip-btn ghost" data-ex="' + esc(q) + '">' + esc(q) + '</button>'; }).join("") : '');
+      $("#askEx").querySelectorAll("[data-ex]").forEach(function(b){ b.onclick = function(){ $("#askQ").value = b.dataset.ex; ask(); }; });
+      $("#askEx").querySelectorAll("[data-fav]").forEach(function(b){ b.onclick = async function(){ var f = askStore().fav[+b.dataset.fav]; if (!f) return; ASK.q = f.q; $("#askQ").value = f.q; ASK.spec = JSON.parse(JSON.stringify(f.spec)); ASK.err = ""; ASK.data = null; ASK.att = null; await askData(); drawOut(); }; });
+      $("#askEx").querySelectorAll("[data-fdel]").forEach(function(b){ b.onclick = function(){ var o2 = askStore(); o2.fav.splice(+b.dataset.fdel, 1); askSave(o2); drawEx(); }; });
+    }
+    async function ask(){
+      var q = $("#askQ").value.trim(); if (!q || ASK.busy) return;
+      ASK.q = q; ASK.busy = true; ASK.err = ""; ASK.spec = null; drawOut();
+      try {
+        ASK.data = null; ASK.att = null; var D = await askData();
+        if (!D.defs.length) throw new Error("조회할 수 있는 메뉴 권한이 없습니다.");
+        var cat = askCatalog(D); ASK.sent = { question: q, today: todayStr(), catalog: cat };
+        var r = await sb.functions.invoke("data-query", { body: ASK.sent });
+        if (r.error){ var msg = ""; try { msg = (await r.error.context.json()).error; } catch (e){} throw new Error(msg || "자료 뽑기 서버 함수를 부르지 못했습니다(관리자: data-query 함수 배포 확인)."); }
+        if (!r.data || r.data.error) throw new Error((r.data && r.data.error) || "응답이 비어 있습니다.");
+        ASK.spec = r.data.spec; askRemember(q);
+        logp("home.ask", "ask", q.slice(0, 200));
+      } catch (e){ ASK.err = e.message || String(e); }
+      ASK.busy = false; drawEx(); drawOut();
+    }
+    function drawOut(){
+      var o = $("#askOut"); if (!o) return;
+      if (ASK.busy){ o.innerHTML = '<div class="ask-msg">⏳ 질문을 조회 조건으로 바꾸는 중입니다…</div>'; return; }
+      if (ASK.err){ o.innerHTML = '<div class="ask-msg bad">' + esc(ASK.err) + '</div>'; return; }
+      var sp = ASK.spec; if (!sp){ o.innerHTML = ""; return; }
+      var D = ASK.data, R = sp.understood && (sp.queries || []).length ? askRun(sp, D) : null;
+      var h = '<div class="ask-msg' + (sp.understood ? '' : ' warn') + '">🤖 ' + esc(sp.message || "") + '</div>';
+      if (R){
+        h += '<div class="ask-cond"><div class="ask-cond-h"><b>조회 조건</b><span class="hint">✕로 조건을 빼거나 날짜를 바꾸면 바로 다시 뽑습니다(AI를 다시 부르지 않음).</span></div>' + askChips(sp, D) + '</div>';
+        if (R.warn.length) h += '<div class="ask-msg warn">' + R.warn.map(esc).join("<br>") + '</div>';
+        h += '<div class="ask-res-h"><h3>' + esc(sp.title || "결과") + ' <small>' + R.rows.length + '건' + (R.rows.length > 1000 ? ' (화면에는 1,000건까지)' : '') + '</small></h3><div class="ask-act">' +
+          R.used.map(function(s){ return '<a class="btn sm ghost" href="' + s.href + '">' + esc(s.title) + ' 메뉴로 ↗</a>'; }).join("") +
+          '<button class="btn sm ghost" id="askFav">⭐ 즐겨찾기</button><button class="btn sm primary" id="askXls"' + (R.rows.length ? '' : ' disabled') + '>엑셀 내려받기</button></div></div>';
+        h += '<div class="tbl-box"><table class="rec compact"><thead><tr>' + R.cols.map(function(c){ return '<th>' + esc(R.lab[c]) + '</th>'; }).join("") + '</tr></thead><tbody>' +
+          (R.rows.length ? R.rows.slice(0, 1000).map(function(d){ return '<tr>' + R.cols.map(function(c){ var v = askVal(d, c); return '<td' + (c === "_count" || /_h$|^days$/.test(c) ? ' class="n"' : '') + '>' + (c === "_status" && v ? '<span class="badge ' + (v === "종료" ? "neutral" : v === "예정" ? "info" : "good") + '">' + esc(v) + '</span>' : esc(v)) + '</td>'; }).join("") + '</tr>'; }).join("")
+            : '<tr><td colspan="' + R.cols.length + '" class="hint" style="padding:18px">조건에 맞는 기록이 없습니다.</td></tr>') + '</tbody></table></div>';
+      }
+      if (ASK.sent) h += '<details class="ask-sent"><summary>AI에 보낸 정보 보기</summary><pre>' + esc("질문: " + ASK.sent.question + "\n오늘 날짜: " + ASK.sent.today + "\n\n자료 목록:\n" + ASK.sent.catalog.map(function(s){ return "■ " + s.title + "\n" + s.fields.map(function(f){ return "  - " + f.label + (f.values.length ? ": " + f.values.join(", ") : ""); }).join("\n"); }).join("\n")) + '</pre></details>';
+      o.innerHTML = h;
+      o.querySelectorAll("[data-xf]").forEach(function(b){ b.onclick = function(){ sp.queries[+b.dataset.xq].filters.splice(+b.dataset.xf, 1); drawOut(); }; });
+      o.querySelectorAll("[data-xp]").forEach(function(b){ b.onclick = function(){ sp.queries[+b.dataset.xp].period = { mode: "none", from: "", to: "" }; drawOut(); }; });
+      o.querySelectorAll("[data-pq]").forEach(function(i){ i.onchange = function(){ var p = sp.queries[+i.dataset.pq].period; p[i.dataset.pk] = i.value; if (p.mode === "active_on") p.to = i.value; drawOut(); }; });
+      var fv = $("#askFav"); if (fv) fv.onclick = function(){ askRemember(ASK.q, sp, true); drawEx(); toast("즐겨찾기에 저장했습니다. 다음부터는 AI를 부르지 않고 바로 뽑습니다."); };
+      var xb = $("#askXls"); if (xb) xb.onclick = function(){ var name = (sp.title || "자료 뽑기").replace(/[\\/:*?"<>|]/g, " ").slice(0, 60);
+        var aoa = [R.cols.map(function(c){ return R.lab[c]; })].concat(R.rows.map(function(d){ return R.cols.map(function(c){ var v = askVal(d, c); return (c === "_count" || /_h$|^days$/.test(c)) && v !== "" && !isNaN(+v) ? +v : v; }); }));
+        if (window.XLSX){ var ws = XLSX.utils.aoa_to_sheet(aoa), wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "결과"); XLSX.writeFile(wb, name + "_" + todayStr() + ".xlsx"); }
+        else downloadCsv(name, R.cols.map(function(c, i){ return [R.lab[c], function(r){ return r[i]; }]; }), aoa.slice(1));
+        logp("home.ask", "export", (sp.title || "") + " " + R.rows.length + "건"); };
+    }
+    $("#askF").onsubmit = function(e){ e.preventDefault(); ask(); };
+    $("#askQ").onkeydown = function(e){ if (e.key === "Enter" && !e.shiftKey){ e.preventDefault(); ask(); } };
+    drawEx();
+    if (ASK.spec && !ASK.data) await askData();
+    drawOut();
   }
 
   /* =====================================================================

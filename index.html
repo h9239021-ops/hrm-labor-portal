@@ -189,7 +189,42 @@
   .pp-f select.on{border-color:var(--accent-500);background:var(--accent-050);color:var(--accent-700);font-weight:700;}
   .rcp-lead{display:inline-flex;gap:8px;align-items:center;padding:1px 8px;border:1px dashed var(--line);border-radius:100px;} .rcp-lead label{font-weight:500;}
   .ro-sheets{display:flex;flex-wrap:wrap;gap:10px;align-items:center;font-size:12.5px;margin:10px 0 0;}
-  /* v36: 휴가·휴직 기준일 조회 */
+  /* v37: 자료 뽑기 */
+.ask{max-width:1480px}
+.ask-box{display:flex;gap:10px;align-items:stretch;margin-bottom:10px}
+.ask-box textarea{flex:1;font:inherit;font-size:15px;padding:12px 14px;border:1.5px solid var(--line,#d9dee7);border-radius:12px;resize:vertical;min-height:52px}
+.ask-box textarea:focus{outline:none;border-color:var(--brand,#2f6bff)}
+.ask-box .btn{min-width:96px;font-size:15px}
+.ask-ex{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:14px;line-height:2}
+.ask-ex .ask-br{flex-basis:100%;height:0}
+.ask-ex .hint{margin-right:2px;font-size:12px}
+.chip-btn{border:1px solid var(--line,#d9dee7);background:#fff;border-radius:999px;padding:3px 11px;font:inherit;font-size:12.5px;cursor:pointer}
+.chip-btn:hover{border-color:var(--brand,#2f6bff);color:var(--brand,#2f6bff)}
+.chip-btn.ghost{background:transparent;color:#667}
+.chip-btn.fav{display:inline-flex;gap:4px;padding:0 4px 0 0;background:#fffbea;border-color:#f1d77a}
+.chip-btn.fav button{border:0;background:none;font:inherit;font-size:12.5px;cursor:pointer;padding:3px 4px 3px 11px}
+.chip-btn.fav button+button{padding:3px 6px;color:#999}
+.ask-msg{background:#f3f6ff;border:1px solid #dbe4ff;border-radius:10px;padding:10px 14px;margin:10px 0;font-size:13.5px}
+.ask-msg.warn{background:#fff8e6;border-color:#f3dc9b}
+.ask-msg.bad{background:#fff0f0;border-color:#f4c4c4;color:#a33}
+.ask-cond{border:1px solid var(--line,#e3e7ee);border-radius:10px;padding:10px 14px;margin:10px 0;background:#fff}
+.ask-cond-h{display:flex;gap:10px;align-items:baseline;margin-bottom:6px;flex-wrap:wrap}
+.ask-cond-h .hint{font-size:12px}
+.ask-q{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:4px 0}
+.ask-src{font-size:12.5px;background:#eef2f8;border-radius:6px;padding:2px 8px}
+.ask-chip{display:inline-flex;align-items:center;gap:4px;background:#eaf1ff;color:#1f3f8f;border-radius:999px;padding:2px 4px 2px 10px;font-size:12.5px}
+.ask-chip.per{background:#eaf7ef;color:#1d6b3c}
+.ask-chip input[type=date]{font:inherit;font-size:12px;border:1px solid #cfe3d6;border-radius:6px;padding:1px 4px;background:#fff}
+.ask-chip button{border:0;background:none;cursor:pointer;color:inherit;opacity:.6;font-size:11px;padding:2px 6px}
+.ask-chip button:hover{opacity:1}
+.ask-res-h{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin:14px 0 8px}
+.ask-res-h h3{margin:0;font-size:16px}
+.ask-res-h small{color:#667;font-weight:500;margin-left:4px}
+.ask-act{display:flex;gap:6px;flex-wrap:wrap}
+.ask-sent{margin-top:14px;font-size:12.5px;color:#556}
+.ask-sent pre{white-space:pre-wrap;background:#f7f8fa;border-radius:8px;padding:10px;max-height:320px;overflow:auto;font-size:12px}
+a.hd-ic.ask-ic{text-decoration:none;color:inherit}
+/* v36: 휴가·휴직 기준일 조회 */
   .ref-box input[type=date]{font-size:12.5px;} .ref-sum{margin:0 0 8px;font-size:13px;} .ref-sum b{margin:0 1px;}
   /* v35: 권한 일괄 · 변경 이력 */
   .perm-bulk{display:flex;gap:4px;flex-wrap:wrap;} .perm-grid .gh .g-bulk{margin-left:8px;font-size:12px;font-weight:500;padding:2px 6px;} .perm-grid select.chg{outline:2px solid var(--accent-500);outline-offset:-1px;}
@@ -983,6 +1018,6 @@
 <script src="config.js?v=202611131730"></script>
 <script src="logo.js?v=202611131730"></script>
 <script src="mailcore.js?v=202611261200"></script>
-<script src="app.js?v=202612101000"></script>
+<script src="app.js?v=202612111000"></script>
 </body>
 </html>
