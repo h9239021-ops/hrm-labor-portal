@@ -22,7 +22,23 @@ const OPS = ["eq", "in", "not_in", "contains", "gte", "lte", "empty", "not_empty
 const PERIOD_MODES = ["none", "overlap", "active_on", "start_in", "end_in"];
 
 const anthropic = new Anthropic({ apiKey: Deno.env.get("ANTHROPIC_API_KEY") });
-const auth = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY") || "", {
+// 로그인 확인용 키: 예전 이름(SUPABASE_ANON_KEY)이 없으면 새 형식 키(SUPABASE_PUBLISHABLE_KEYS / SUPABASE_SECRET_KEYS)를 씁니다.
+function authKey(): string {
+  const legacy = Deno.env.get("SUPABASE_ANON_KEY");
+  if (legacy) return legacy;
+  for (const name of ["SUPABASE_PUBLISHABLE_KEYS", "SUPABASE_SECRET_KEYS"]) {
+    try {
+      const m = JSON.parse(Deno.env.get(name) || "{}");
+      const k = m.default || Object.values(m)[0];
+      if (k) return String(k);
+    } catch { /* 무시 */ }
+  }
+  const one = Deno.env.get("SUPABASE_PUBLISHABLE_KEY") || Deno.env.get("SUPABASE_SECRET_KEY") || Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  if (one) return one;
+  console.error("Supabase 키를 찾지 못했습니다 (SUPABASE_ANON_KEY / SUPABASE_PUBLISHABLE_KEYS).");
+  return "";
+}
+const auth = createClient(Deno.env.get("SUPABASE_URL")!, authKey(), {
   auth: { persistSession: false },
 });
 
