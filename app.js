@@ -4234,7 +4234,7 @@
   function sites(){ return setting("sites", ["(주)커넥트웨이브", "몰테일 한국법인"]); }
   async function loadAtt(force){
     if (ATT.loaded && !force) return;
-    var r = await Promise.all([sb.from("portal_att_months").select("*").order("year").order("month"), sb.from("portal_att_settings").select("*"), sb.from("portal_att_mails").select("*").order("created_at"), loadRecs("att", "violations").catch(function(){ return []; }), loadRecs("att", "worktypes").catch(function(){ return []; }), loadStaff(), loadRecs("absence", "absence").catch(function(){ return []; }), loadRecs("leave", "leave").catch(function(){ return []; })]);
+    var r = await Promise.all([sb.from("portal_att_months").select("*").order("year").order("month"), sb.from("portal_att_settings").select("*"), sb.from("portal_att_mails").select("*").order("created_at"), loadRecs("att", "violations").catch(function(){ return []; }), loadRecs("att", "worktypes").catch(function(){ return []; }), loadStaff(), loadRecs("absence", "status").catch(function(){ return []; }), loadRecs("leave", "status").catch(function(){ return []; })]);
     if (r[0].error) throw r[0].error;
     ATT.months = r[0].data || []; ATT.settings = {}; (r[1].data || []).forEach(function(s){ ATT.settings[s.key] = s.value; }); ATT.mails = r[2].data || [];
     ATT.loaded = true;
@@ -4353,22 +4353,27 @@
       if (!C.byName[nm] || (C.byName[nm].inactive && !d.inactive)) C.byName[nm] = d; if (d.email) C.byMail[String(d.email).toLowerCase()] = d; });
     function inMonth(d){ var s = d.start ? parseD(d.start) : null, e = d.end ? parseD(d.end) : null; return !(s && s > mE) && !(e && e < mS); }
     (S.recs["att.worktypes"] || []).forEach(function(x){ var d = x.data; if ((d.list || "worktype") !== "worktype" || !d.target || (d.ended && !d.end) || !inMonth(d)) return; (C.wt[String(d.target).trim()] = C.wt[String(d.target).trim()] || []).push(d); });
-    (S.recs["absence.absence"] || []).forEach(function(x){ var d = x.data; if (!d.target || d.prior || !d.start || !inMonth(d)) return; (C.abs[String(d.target).trim()] = C.abs[String(d.target).trim()] || []).push(d); });
-    (S.recs["leave.leave"] || []).forEach(function(x){ var d = x.data; if (!d.target || d.type !== "배우자 출산휴가" || !d.start || !inMonth(d)) return; (C.spouse[String(d.target).trim()] = C.spouse[String(d.target).trim()] || []).push(d); });
+    (S.recs["absence.status"] || []).forEach(function(x){ var d = x.data; if (!d.target || d.prior || !d.start) return; d = Object.assign({}, d, { end: abEnd(d) || "" }); if (!inMonth(d)) return; (C.abs[String(d.target).trim()] = C.abs[String(d.target).trim()] || []).push(d); });
+    (S.recs["leave.status"] || []).forEach(function(x){ var d = x.data; if (!d.target || d.type !== "배우자 출산휴가" || !d.start || !inMonth(d)) return; (C.spouse[String(d.target).trim()] = C.spouse[String(d.target).trim()] || []).push(d); });
     C.staff = function(name, mail){ return (mail && C.byMail[String(mail).toLowerCase()]) || C.byName[name] || null; };
     function on(l, dt){ return (l || []).filter(function(d){ var s = d.start ? parseD(d.start) : null, e = d.end ? parseD(d.end) : null; return !(s && s > dt) && !(e && e < dt); }); }
     C.wtOn = function(name, dt){ return on(C.wt[name], dt); };
     C.absOn = function(name, dt){ return on(C.abs[name], dt)[0] || null; };
     C.spouseOn = function(name, dt){ return on(C.spouse[name], dt)[0] || null; };
     C.absMonth = function(name){ return (C.abs[name] || [])[0] || null; };
+    C.per = function(d){ return normDate(d.start) + "~" + (normDate(d.end) || ""); };
+    // 그 달과 겹치는 휴직 · 출퇴근 체크 예외 기간 (비고 표기용)
+    C.monthPeriods = function(name){ var o = [];
+      (C.abs[name] || []).forEach(function(d){ o.push("휴직 (" + C.per(d) + ")"); });
+      (C.wt[name] || []).forEach(function(d){ if (wtHas(d, "출퇴근 체크 예외자")) o.push("출퇴근 체크 예외 (" + C.per(d) + ")"); });
+      return o; };
     C.spouseMonth = function(name){ return (C.spouse[name] || [])[0] || null; };
     // 그날 근무 기준: { kind:"fixed"|"sel"|"std", req:분, cin:분, label, noCheck }
     C.basis = function(name, dt){
       var l = C.wtOn(name, dt), b = { kind: "std", req: 480, label: "", noCheck: false };
-      l.forEach(function(d){ if (wtHas(d, "출퇴근 체크 예외자")) b.noCheck = true;
+      l.forEach(function(d){ if (wtHas(d, "출퇴근 체크 예외자")){ b.noCheck = true; b.ncLabel = "출퇴근 체크 예외 (" + C.per(d) + ")"; }
         if (wtScheme(d) === "고정근무제" && schedObj(d.sched)){ var x = schedDayMin(schedObj(d.sched), dt.getDay()); b.kind = "fixed"; b.req = x ? x.work : 0; b.cin = x ? x.cin : null; b.off = !x; b.label = "고정근무 " + (x ? hhmm(x.cin) + "~" + hhmm(x.cout) : DOW[dt.getDay()] + " 휴무"); }
         else if (b.kind !== "fixed" && d.weekly_hours && +d.weekly_hours > 0 && +d.weekly_hours !== 40){ b.kind = "sel"; b.req = Math.round(480 * (+d.weekly_hours) / 40); b.label = (wtHas(d, "근로시간 단축자") ? "단축" : wtHas(d, "단시간근로자") ? "단시간" : "선택적") + " 주" + d.weekly_hours + "h"; } });
-      if (b.noCheck) b.label = (b.label ? b.label + " · " : "") + "출퇴근 체크 예외";
       return b;
     };
     return C;
@@ -4408,20 +4413,24 @@
       var ld = st ? normDate(st.last_day) : "", j = st ? normDate(st.join) : "";
       if (st && (st.inactive || ld) && (!ld || ymd(dt) > ld)) n.push("퇴사");
       var ab = C.absOn(name, dt), sp = C.spouseOn(name, dt);
-      if (ab) n.push("휴직(" + (ab.type || "휴직") + ")"); else if (sp) n.push("배우자출산휴가");
+      if (ab) n.push("휴직 (" + C.per(ab) + ")"); else if (sp) n.push("배우자출산휴가");
       if (j && ymd(dt) < j) n.push("입사 전"); else if (j && j.slice(0, 7) === F.year + "-" + pad(F.month)) n.push("입사월");
       if (b && b.label) n.push(b.label);
+      if (b && b.ncLabel) n.push(b.ncLabel);
       if (monthEx.some(function(e){ return name.indexOf(e) >= 0; })) n.push("이번 달 제외");
       return n.join(" · "); }
     function noteMonth(name, label){ var P = res.people[name] || {}, st = P.st, n = [], ld = st ? normDate(st.last_day) : "", j = st ? normDate(st.join) : "";
       if (st && (st.inactive || ld) && (!ld || ld.slice(0, 7) <= F.year + "-" + pad(F.month))) n.push("퇴사");
-      var ab = C.absMonth(name), sp = C.spouseMonth(name);
-      if (ab) n.push("휴직(" + (ab.type || "휴직") + ")"); else if (sp) n.push("배우자출산휴가");
+      var sp = C.spouseMonth(name); n = n.concat(C.monthPeriods(name));
+      if (sp) n.push("배우자출산휴가");
       if (j && j.slice(0, 7) === F.year + "-" + pad(F.month)) n.push("입사월");
       if (label) n.push(label);
       if (monthEx.some(function(e){ return name.indexOf(e) >= 0; })) n.push("이번 달 제외");
       return n.join(" · "); }
     function exByNote(n){ return /퇴사|휴직|배우자출산휴가|입사 전|이번 달 제외/.test(n || ""); }
+    // 월 단위(미달·초과): 휴직·출퇴근 체크 예외는 그 기간만 기준에서 빼고, 한 달 소정근로일 전부면 제외
+    function exMonth(n, dl){ return /퇴사|배우자출산휴가|입사 전|이번 달 제외/.test(n || "") || !!(dl && dl.full); }
+    function offDay(name, dt, b){ return !!(C.absOn(name, dt) || (b && b.noCheck)); }
     function base(r){ var P = res.people[r.name]; return { name: r.name, dept: r.dept || P.dept, org: P.org, pos: P.pos, emp: P.emp, email: r.email || P.email }; }
     rows1.forEach(function(r){
       var b = C.basis(r.name, r.date); if (!workday(r, b)) return;
@@ -4430,7 +4439,7 @@
       if (r.cin !== null){
         var thr = b.kind === "fixed" && b.cin != null ? b.cin : lateBase, eff = b.kind === "fixed" && b.cin != null ? b.cin + (r.leave === 120 || r.leave === 240 ? r.leave : 0) : (r.leave === 120 ? 780 : r.leave === 240 ? 840 : lateBase);
         if (r.cin > thr){
-          var exd = exByNote(note) || (r.leave > 0 && (r.date.getDay() === 5 || !(r.leave === 120 || r.leave === 240) || r.cin <= eff));
+          var exd = exByNote(note) || b.noCheck || (r.leave > 0 && (r.date.getDay() === 5 || !(r.leave === 120 || r.leave === 240) || r.cin <= eff));
           res.late.push(Object.assign(base(r), { k: "late|" + r.name + "|" + dk, dkey: dk, date: fmtD(r.date), cin: hhmm(r.cin), cout: hhmm(r.cout), leave: r.leave ? hhmm(r.leave) : "-", late: hhmm(Math.max(0, r.cin - eff)), late_m: Math.max(0, r.cin - eff), note: note, exd: exd }));
         }
       }
@@ -4441,12 +4450,13 @@
     rows1.forEach(function(r){ if (r.rest !== null && r.rest > stdRest) res.rest.push({ k: "rest|" + r.name + "|" + ymd(r.date), name: r.name, date: fmtD(r.date), rest: hhmm(r.rest), excess: r.rest - stdRest }); });
     var excess = {}; res.rest.forEach(function(r){ if (!F.restSelf[r.k]) excess[r.name] = (excess[r.name] || 0) + r.excess; });
     // 개인 기준: 근무형태가 겹치는 날만 그 기준(고정근무: 요일별 시각 − 휴게, 선택적: 8h × 주소정/40)으로 바꿔 계산
-    function personalDelta(name){ var dm = 0, labels = {}, d = new Date(mS);
+    function personalDelta(name){ var dm = 0, labels = {}, d = new Date(mS), wd = 0, off = 0;
       while (d <= mE){ var b = C.basis(name, d), std = stdDay(d) ? 480 : 0, req = std;
         if (b.kind === "fixed") req = hs[ymd(d)] || b.off ? 0 : b.req; else if (b.kind === "sel") req = std ? b.req : 0;
-        if (b.kind !== "std" && b.label) labels[b.label.replace(" · 출퇴근 체크 예외", "")] = 1;
+        if (b.kind !== "std" && b.label) labels[b.label] = 1;
+        if (req > 0){ wd++; if (offDay(name, d, b)){ off++; req = 0; } }
         dm += req - std; d.setDate(d.getDate() + 1); }
-      return { h: dm / 60, label: Object.keys(labels).filter(function(k){ return k && k !== "출퇴근 체크 예외"; }).join(", ") }; }
+      return { h: dm / 60, label: Object.keys(labels).filter(Boolean).join(", "), full: wd > 0 && off === wd }; }
     var minH = +p.minHours || 0, maxH = +p.maxHours || 0, deltas = {};
     function delta(name){ return deltas[name] || (deltas[name] = personalDelta(name)); }
     if (f2 && minH){
@@ -4455,17 +4465,17 @@
         var name = String(r[f2.map.name] || "").trim(); if (!name || seen[name]) return; seen[name] = 1;
         var P = person(name, "", ""), actual = pHours(r[f2.map.actual]), dl = delta(name), bs = r2(Math.max(0, minH + dl.h)), adj = actual + (excess[name] || 0) / 60;
         if (bs > 0 && adj < bs){ var nt = noteMonth(name, dl.label);
-          res.under.push({ k: "under|" + name, name: name, dept: P.dept, org: P.org, pos: P.pos, emp: P.emp, email: P.email, actual: r2(actual), excess: r2((excess[name] || 0) / 60), adj: r2(adj), base: bs, short_h: r2(bs - adj), note: nt, exd: exByNote(nt) }); }
+          res.under.push({ k: "under|" + name, name: name, dept: P.dept, org: P.org, pos: P.pos, emp: P.emp, email: P.email, actual: r2(actual), excess: r2((excess[name] || 0) / 60), adj: r2(adj), base: bs, short_h: r2(bs - adj), note: nt, exd: exMonth(nt, dl) }); }
       });
     }
     if (maxH && rows1.length){
       // 평일(월~금) 근로(출근~퇴근 − 휴게) + 과다 휴게 보정 + 그 달 부재(연차 등) 시간
       var wk = {}, lv = {};
-      rows1.forEach(function(r){ var w = r.date.getDay(); if (w < 1 || w > 5) return; if (r.leave) lv[r.name] = (lv[r.name] || 0) + r.leave / 60;
+      rows1.forEach(function(r){ var w = r.date.getDay(); if (w < 1 || w > 5) return; if (offDay(r.name, r.date, C.basis(r.name, r.date))) return; if (r.leave) lv[r.name] = (lv[r.name] || 0) + r.leave / 60;
         if (r.cin === null || r.cout === null) return; var t = r.cout - r.cin; if (t < 0) t += 1440; wk[r.name] = (wk[r.name] || 0) + Math.max(0, t - (r.rest || 0)) / 60; });
       Object.keys(wk).forEach(function(name){ var P = res.people[name], dl = delta(name), bs = r2(Math.max(0, maxH + dl.h)), adj = wk[name] + (excess[name] || 0) / 60 + (lv[name] || 0);
         if (adj > bs){ var nt = noteMonth(name, dl.label);
-          res.over.push({ k: "over|" + name, name: name, dept: P.dept, org: P.org, pos: P.pos, emp: P.emp, email: P.email, weekday: r2(wk[name]), leave_h: r2(lv[name] || 0), excess: r2((excess[name] || 0) / 60), adj: r2(adj), base: bs, over_h: r2(adj - bs), note: nt, exd: exByNote(nt) }); } });
+          res.over.push({ k: "over|" + name, name: name, dept: P.dept, org: P.org, pos: P.pos, emp: P.emp, email: P.email, weekday: r2(wk[name]), leave_h: r2(lv[name] || 0), excess: r2((excess[name] || 0) / 60), adj: r2(adj), base: bs, over_h: r2(adj - bs), note: nt, exd: exMonth(nt, dl) }); } });
     }
     ["late", "missing", "under", "over"].forEach(function(k){ res[k].sort(function(a, b){ return a.name.localeCompare(b.name) || String(a.dkey || "").localeCompare(String(b.dkey || "")); }); });
     return res;
@@ -4499,7 +4509,7 @@
       '<label class="wide">누락 확인에서 항상 제외(퇴사예정·환경미화 등)<input id="pea" value="' + esc(F.params.excludeAlways) + '" placeholder="쉼표로 구분"></label>' +
       '<label class="wide">이번 달 제외(입사·복직 등)<input id="pem" value="' + esc(F.params.excludeMonth) + '" placeholder="쉼표로 구분 — 결과에 \'제외\'가 기본 체크"></label>' +
       '<label class="wide">이번 달 공휴일·휴무일(토·일 외, YYYY-MM-DD 쉼표 구분 · 근무일에서 빼고 출퇴근 누락으로 보지 않음) <span class="hint" style="font-weight:400">자동: ' + esc(HOL[F.year] ? HOL[F.year].src : "") + ' · 회사 휴무일은 직접 추가</span><input id="phol" value="' + esc(F.params.holidays) + '"><button type="button" class="btn sm ghost" id="pholAuto" style="margin-top:4px;align-self:start">' + F.month + '월 공휴일 자동 채우기</button></label></div>' +
-      '<p class="hint" style="font-size:12px;margin:8px 0 0">기본은 선택적 근로시간제(1주 40시간) 기준입니다. <a href="#/c/att/worktypes/list">근무형태 현황</a>에 등록된 사람은 이 달과 겹치는 날만 그 기준(선택적: 8h × 1주 소정근로시간/40, 고정근무: 요일별 출퇴근 시각 − 휴게)으로 판단하고, 「출퇴근 체크 예외자」는 누락 확인에서 뺍니다. 사업부·입사·퇴사는 <a href="#/staff">재직자 현황</a>, 휴직·배우자 출산휴가는 휴가·휴직 현황 기준입니다.</p></section>' +
+      '<p class="hint" style="font-size:12px;margin:8px 0 0">기본은 선택적 근로시간제(1주 40시간) 기준입니다. <a href="#/c/att/worktypes/list">근무형태 현황</a>에 등록된 사람은 이 달과 겹치는 날만 그 기준(선택적: 8h × 1주 소정근로시간/40, 고정근무: 요일별 출퇴근 시각 − 휴게)으로 판단하고, <b>「출퇴근 체크 예외자」와 <a href="#/c/absence/status/list">휴직·복직 현황</a>의 휴직자는 고른 연·월 중 그 기간에 해당하는 날만</b> 지각·출퇴근 누락에서 자동 제외(비고: 휴직 (시작~종료) · 출퇴근 체크 예외 (시작~종료))하고, 의무근로시간 미달·최대근로시간 초과는 그 날들을 기준 시간에서 뺍니다(한 달 내내면 제외). 사업부·입사·퇴사는 <a href="#/staff">재직자 현황</a>, 배우자 출산휴가는 휴가 현황 기준입니다.</p></section>' +
       ['f1', 'f2'].map(function(k, i){
         var fl = F.files[k], title = k === "f1" ? "출퇴근 현황 업로드" : "근로시간 현황 업로드", desc = k === "f1" ? "WORKS 관리자서비스 › 근태 › 근태현황 › 출퇴근 현황 (지각·누락·최대 근로시간)" : "WORKS 관리자서비스 › 근태 › 근태현황 › 근로시간 현황 (의무 근로시간)";
         var fields = k === "f1" ? FIELDS1 : FIELDS2;
