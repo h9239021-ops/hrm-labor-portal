@@ -807,6 +807,11 @@ a.hd-ic.ask-ic{text-decoration:none;color:inherit}
   table.rec td.n{font-family:var(--font-mono);text-align:right;white-space:nowrap;}
   table.rec.res-t th,table.rec.res-t td,table.rec.res-t td.n{text-align:center;vertical-align:middle;font-variant-numeric:tabular-nums;}
   table.rec.res-t td.n{font-family:inherit;}
+  table.rec.res-t td.hl{color:var(--danger-700);font-weight:700;}
+  table.rec.res-t td.org-ed{cursor:pointer;text-decoration:underline dotted var(--ink-400);text-underline-offset:3px;}
+  table.rec.res-t td.org-ed:hover{background:var(--accent-50,#eef4ff);}
+  input.org-in{width:110px;padding:3px 6px;border:1px solid var(--accent-500,#2a78d6);border-radius:6px;font:inherit;text-align:center;}
+  .kpis.kpis6{grid-template-columns:repeat(6,minmax(0,1fr));} @media (max-width:1200px){ .kpis.kpis6{grid-template-columns:repeat(3,minmax(0,1fr));} }
   details.res-help{margin:4px 0 8px;font-size:12.5px;} details.res-help>summary{cursor:pointer;color:var(--accent-700);font-weight:600;}
   details.res-help ul{margin:6px 0 4px;padding-left:20px;color:var(--ink-700);} details.res-help li{margin:2px 0;}
   table.rec td.wrap{white-space:pre-wrap;min-width:220px;max-width:460px;overflow-wrap:anywhere;}
@@ -1069,6 +1074,6 @@ a.hd-ic.ask-ic{text-decoration:none;color:inherit}
 <script src="config.js?v=202611131730"></script>
 <script src="logo.js?v=202611131730"></script>
 <script src="mailcore.js?v=202611261200"></script>
-<script src="app.js?v=202612312345"></script>
+<script src="app.js?v=202612312355"></script>
 </body>
 </html>
