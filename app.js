@@ -4495,24 +4495,43 @@
       return { h: dm / 60, label: Object.keys(labels).filter(Boolean).join(", "), full: wd > 0 && off === wd }; }
     var AB = attBase(p, F.year, F.month), minH = AB.min, maxH = AB.max, deltas = {};
     function delta(name){ return deltas[name] || (deltas[name] = personalDelta(name)); }
-    if (f2 && minH){
-      var seen = {};
-      f2.rows.forEach(function(r){
-        var name = String(r[f2.map.name] || "").trim(); if (!name || seen[name]) return; seen[name] = 1;
-        var P = person(name, "", ""), actual = pHours(r[f2.map.actual]), dl = delta(name), bs = r2(Math.max(0, minH + dl.h)), adj = actual + (excess[name] || 0) / 60;
-        if (bs > 0 && adj < bs){ var nt = noteMonth(name, dl.label);
-          res.under.push({ k: "under|" + name, name: name, dept: P.dept, org: P.org, pos: P.pos, emp: P.emp, email: P.email, actual: r2(actual), excess: r2((excess[name] || 0) / 60), adj: r2(adj), base: bs, short_h: r2(bs - adj), note: nt, exd: exMonth(nt, dl) }); }
+    // 사람별 합계(휴직·출퇴근 체크 예외 날은 뺌): 실근로 = 출근~퇴근 − 휴게(휴일 포함), 부재, 과다휴게 보정분 / 근로일만 따로
+    var exRow = {}; res.rest.forEach(function(r){ if (!F.restSelf[r.k]) exRow[r.k] = r.excess; });
+    var agg = {};
+    function workMin(r){ if (r.cin === null || r.cout === null) return 0; var t = r.cout - r.cin; if (t < 0) t += 1440; return Math.max(0, t - (r.rest || 0)); }
+    rows1.forEach(function(r){ var b = C.basis(r.name, r.date); if (offDay(r.name, r.date, b)) return;
+      var g = agg[r.name] || (agg[r.name] = { work: 0, leave: 0, ex: 0, wWork: 0, wLeave: 0, wEx: 0, wDays: 0 }), t = workMin(r), ex = exRow["rest|" + r.name + "|" + ymd(r.date)] || 0;
+      g.work += t; g.leave += r.leave || 0; g.ex += ex;
+      if (workday(r, b)){ g.wWork += t; g.wLeave += r.leave || 0; g.wEx += ex; g.wDays++; } });
+    if (minH){
+      var f2h = {}, names = Object.keys(agg);
+      if (f2) f2.rows.forEach(function(r){ var n = String(r[f2.map.name] || "").trim(); if (!n || Object.prototype.hasOwnProperty.call(f2h, n)) return; f2h[n] = pHours(r[f2.map.actual]); if (!agg[n]) names.push(n); });
+      names.forEach(function(name){ var P = person(name, "", ""), g = agg[name], dl = delta(name), bs = r2(Math.max(0, minH + dl.h));
+        var actual = g ? g.work / 60 : (f2h[name] || 0), lvh = g ? g.leave / 60 : 0, exh = g ? g.ex / 60 : 0, adj = actual + lvh + exh;
+        if (bs > 0 && adj < bs){ var nt = noteMonth(name, dl.label); if (!g) nt = (nt ? nt + " · " : "") + "근로시간 현황 기준(출퇴근 기록 없음)";
+          res.under.push({ k: "under|" + name, name: name, dept: P.dept, org: P.org, pos: P.pos, emp: P.emp, email: P.email, actual: r2(actual), leave_h: r2(lvh), excess: r2(exh), adj: r2(adj), base: bs, short_h: r2(bs - adj), note: nt, exd: exMonth(nt, dl) }); }
       });
     }
     if (maxH && rows1.length){
-      // 평일(월~금) 근로(출근~퇴근 − 휴게) + 과다 휴게 보정 + 그 달 부재(연차 등) 시간
-      var wk = {}, lv = {};
-      rows1.forEach(function(r){ var w = r.date.getDay(); if (w < 1 || w > 5) return; if (offDay(r.name, r.date, C.basis(r.name, r.date))) return; if (r.leave) lv[r.name] = (lv[r.name] || 0) + r.leave / 60;
-        if (r.cin === null || r.cout === null) return; var t = r.cout - r.cin; if (t < 0) t += 1440; wk[r.name] = (wk[r.name] || 0) + Math.max(0, t - (r.rest || 0)) / 60; });
-      Object.keys(wk).forEach(function(name){ var P = res.people[name], dl = delta(name), bs = r2(Math.max(0, maxH + dl.h)), adj = wk[name] + (excess[name] || 0) / 60 + (lv[name] || 0);
+      // 근로일(휴일·휴무일 제외)의 실근로 + 부재 + 과다휴게 보정
+      Object.keys(agg).forEach(function(name){ var g = agg[name]; if (!g.wDays) return; var P = person(name, "", ""), dl = delta(name), bs = r2(Math.max(0, maxH + dl.h)), wk = g.wWork / 60, lvh = g.wLeave / 60, exh = g.wEx / 60, adj = wk + lvh + exh;
         if (adj > bs){ var nt = noteMonth(name, dl.label);
-          res.over.push({ k: "over|" + name, name: name, dept: P.dept, org: P.org, pos: P.pos, emp: P.emp, email: P.email, weekday: r2(wk[name]), leave_h: r2(lv[name] || 0), excess: r2((excess[name] || 0) / 60), adj: r2(adj), base: bs, over_h: r2(adj - bs), note: nt, exd: exMonth(nt, dl) }); } });
+          res.over.push({ k: "over|" + name, name: name, dept: P.dept, org: P.org, pos: P.pos, emp: P.emp, email: P.email, weekday: r2(wk), leave_h: r2(lvh), excess: r2(exh), adj: r2(adj), base: bs, over_h: r2(adj - bs), note: nt, exd: exMonth(nt, dl) }); } });
     }
+    // 야간(22:00~06:00) · 휴(무)일 근로 — 위반 판단과 별개 참고 집계
+    var nh = { rows: [], people: [] }, nhp = {};
+    rows1.forEach(function(r){ if (r.cin === null || r.cout === null) return; var b = C.basis(r.name, r.date), st = r.cin, en = r.cout; if (en < st) en += 1440;
+      var night = Math.max(0, Math.min(en, 360) - st) + Math.max(0, Math.min(en, 1800) - Math.max(st, 1320));
+      var hol = !workday(r, b), hm = hol ? Math.max(0, en - st - (r.rest || 0)) : 0, dw = r.date.getDay();
+      if (!night && !hm) return;
+      var kind = !hol ? "근로일" : hs[ymd(r.date)] ? "공휴일" : /휴무/.test(r.dayType || "") ? "휴무일" : /휴일/.test(r.dayType || "") ? "휴일" : dw === 6 ? "토요일" : dw === 0 ? "일요일" : "휴무일(근무형태)";
+      var P = person(r.name, r.email, r.dept);
+      nh.rows.push({ name: r.name, org: P.org, dept: r.dept || P.dept, pos: P.pos, date: fmtD(r.date), dkey: ymd(r.date), kind: kind, cin: hhmm(r.cin), cout: hhmm(r.cout), rest: r.rest ? hhmm(r.rest) : "-", hol_h: r2(hm / 60), night_h: r2(night / 60) });
+      var q = nhp[r.name] || (nhp[r.name] = { name: r.name, org: P.org, dept: r.dept || P.dept, pos: P.pos, night_h: 0, night_days: 0, hol_days: 0, hol_h: 0 });
+      if (night){ q.night_h += night / 60; q.night_days++; } if (hm){ q.hol_days++; q.hol_h += hm / 60; } });
+    nh.people = Object.keys(nhp).map(function(n){ var q = nhp[n]; q.night_h = r2(q.night_h); q.hol_h = r2(q.hol_h); return q; }).sort(function(a, b){ return a.name.localeCompare(b.name); });
+    nh.rows.sort(function(a, b){ return a.name.localeCompare(b.name) || a.dkey.localeCompare(b.dkey); });
+    res.nh = nh;
     ["late", "missing", "under", "over"].forEach(function(k){ res[k].sort(function(a, b){ return a.name.localeCompare(b.name) || String(a.dkey || "").localeCompare(String(b.dkey || "")); }); });
     return res;
   }
@@ -4602,7 +4621,7 @@
   }
   function loadSavedMonth(m){
     F.files = {}; F.savedId = m.id; F.params = Object.assign({}, DEF_PARAMS, m.params || {}); F.ex = {}; F.restSelf = {};
-    F.result = { late: m.late || [], missing: m.missing || [], under: m.under || [], over: m.over || [], rest: [], people: {}, fromSaved: true };
+    F.result = { late: m.late || [], missing: m.missing || [], under: m.under || [], over: m.over || [], rest: [], people: {}, fromSaved: true, nh: (m.params && m.params.nh) || null };
     ["late", "missing", "under", "over"].forEach(function(k){ F.result[k].forEach(function(r){ F.ex[r.k] = !!r.ex; }); });
   }
   function readUpload(c, k, file){
@@ -4623,10 +4642,10 @@
   }
   // 결과 열: [제목, 키, 표시 방식] — 시간 값은 숫자(시간)로 저장하고 화면·엑셀에는 144:40 형식으로 보여 줍니다.
   var RES_DEF = {
-    late: ["지각", [["성명", "name"], ["사업부", "org"], ["부서", "dept"], ["입·퇴사", "emp"], ["근무일", "date"], ["출근", "cin"], ["퇴근", "cout"], ["부재", "leave"], ["지각시간", "late"], ["비고", "note"]]],
+    late: ["지각", [["성명", "name"], ["사업부", "org"], ["부서", "dept"], ["직책", "pos"], ["근무일", "date"], ["출근", "cin"], ["퇴근", "cout"], ["부재", "leave"], ["지각시간", "late"], ["입·퇴사", "emp"], ["비고", "note"]]],
     missing: ["출퇴근 체크 누락", [["성명", "name"], ["사업부", "org"], ["부서", "dept"], ["직책", "pos"], ["날짜", "date"], ["출근", "cin"], ["퇴근", "cout"], ["부재", "leave"], ["입·퇴사", "emp"], ["비고", "note"]]],
-    under: ["의무 근로시간 미달", [["성명", "name"], ["사업부", "org"], ["부서", "dept"], ["입·퇴사", "emp"], ["실근로", "actual", "h"], ["과다휴게 보정", "excess", "h"], ["보정 후", "adj", "h"], ["기준", "base", "h"], ["미달", "short_h", "h"], ["비고", "note"]]],
-    over: ["최대 근로시간 초과", [["성명", "name"], ["사업부", "org"], ["부서", "dept"], ["입·퇴사", "emp"], ["평일 근로", "weekday", "h"], ["부재 시간", "leave_h", "h"], ["과다휴게 보정", "excess", "h"], ["보정 후", "adj", "h"], ["기준", "base", "h"], ["초과", "over_h", "h"], ["비고", "note"]]]
+    under: ["의무 근로시간 미달", [["성명", "name"], ["사업부", "org"], ["부서", "dept"], ["직책", "pos"], ["실근로", "actual", "h"], ["부재", "leave_h", "h"], ["과다휴게 보정 후", "adj", "h"], ["기준", "base", "h"], ["미달", "short_h", "h"], ["입·퇴사", "emp"], ["비고", "note"]]],
+    over: ["최대 근로시간 초과", [["성명", "name"], ["사업부", "org"], ["부서", "dept"], ["직책", "pos"], ["평일 실근로", "weekday", "h"], ["부재", "leave_h", "h"], ["과다휴게 보정 후", "adj", "h"], ["기준", "base", "h"], ["초과", "over_h", "h"], ["입·퇴사", "emp"], ["비고", "note"]]]
   };
   function resVal(r, cc){ var v = r[cc[1]]; if (v == null) return ""; return cc[2] === "h" ? hhm(v) : v; }
   function isEx(r){ return Object.prototype.hasOwnProperty.call(F.ex, r.k) ? F.ex[r.k] : !!r.exd; }
@@ -4635,6 +4654,8 @@
     o.forEach(function(x){ x.live = x.rows.filter(function(r){ return !exf(r); }); }); return o; }
   function drawResult(c){
     var host = $("#fres"), R = F.result, w = can("att.violations", "write"); if (!host || !R) return;
+    // 다시 그려도 보던 위치 그대로: 펼침 상태 · 표 스크롤 · 화면 스크롤
+    var keepV = host.innerHTML ? { y: window.scrollY, open: $all("details", host).map(function(d){ return d.open; }), sc: $all(".tbl-box", host).map(function(b){ return [b.scrollTop, b.scrollLeft]; }) } : null;
     var cnt = function(k){ return R[k].filter(function(r){ return !isEx(r); }).length; };
     var lateP = {}; R.late.forEach(function(r){ if (!isEx(r)) lateP[r.name] = 1; });
     var mp = missPeople(R.missing, isEx), mpLive = mp.filter(function(x){ return x.live.length; });
@@ -4645,19 +4666,42 @@
       '<div class="kpi"><div class="k">의무 근로시간 미달</div><div class="v">' + cnt("under") + '<small>명</small></div><div class="s">' + (function(){ var b = attBase(F.params, F.year, F.month); return "기준 " + hhm(b.min) + (b.minAuto ? " (자동 · " + b.wd + "일)" : ""); })() + '</div></div>' +
       '<div class="kpi"><div class="k">최대 근로시간 초과</div><div class="v">' + cnt("over") + '<small>명</small></div><div class="s">' + (function(){ var b = attBase(F.params, F.year, F.month); return "기준 " + hhm(b.max) + (b.maxAuto ? " (자동 · " + b.wd + "일)" : ""); })() + '</div></div></div>' +
       '<p class="hint" style="font-size:12px;margin:0 0 10px">확인 후 대상이 아니면 「제외」를 체크하세요. 제외한 건은 저장·분기 집계·대시보드에서 빠집니다. 퇴사·휴직·배우자출산휴가·입사 전·이번 달 제외는 「제외」가 기본으로 체크되어 있습니다. 사업부·직책·입·퇴사는 5번에 올린 인원 현황(없으면 포털 재직자 현황) 기준입니다.</p>';
+    var HELP = {
+      under: ["실근로: 출퇴근 현황에서 출근~퇴근 시간에서 휴게시간을 뺀 시간의 합입니다. 휴일 근로도 포함합니다.",
+        "부재: 연차·보상휴가·재택근무(금) 등 부재 항목으로 상신한 시간을 모두 더한 값입니다.",
+        "과다휴게 보정 후: 실근로와 부재를 더한 값에 과다휴게 보정분(표준 휴게 " + esc(F.params.stdRest || 60) + "분을 넘는 휴게, 본인이 직접 추가한 휴게는 제외)을 더한 최종 값입니다.",
+        "기준: 해당 월 의무 근로시간입니다(근무형태·휴직·출퇴근 체크 예외 기간 반영).",
+        "미달: 기준에서 과다휴게 보정 후 시간을 뺀, 월 의무 근로시간에 못 미친 시간입니다.",
+        "휴직·출퇴근 체크 예외 기간에 해당하는 날은 합산하지 않고 기준에서도 뺍니다."],
+      over: ["평일 실근로: 출퇴근 현황에서 근로일로 표시된 날의 출근~퇴근 시간에서 휴게시간을 뺀 시간의 합입니다.",
+        "부재: 근로일 중 부재로 표시된 시간의 합입니다.",
+        "과다휴게 보정 후: 평일 실근로와 부재를 더한 값에 근로일의 과다휴게 보정분을 더한, 근로일 기준 최종 실근로시간입니다.",
+        "기준: 최대 근로시간 산정 기준입니다(휴일·휴무일 근로 제외).",
+        "초과: 과다휴게 보정 후 시간이 기준을 넘은 시간입니다(휴일·휴무일 근로 제외).",
+        "휴직·출퇴근 체크 예외 기간에 해당하는 날은 합산하지 않고 기준에서도 뺍니다."] };
+    function helpBox(k){ return HELP[k] ? '<details class="res-help"><summary>산정 기준 보기</summary><ul>' + HELP[k].map(function(t){ var i = t.indexOf(":"); return '<li>' + (i > 0 ? '<b>' + t.slice(0, i) + '</b>' + t.slice(i) : t) + '</li>'; }).join("") + '</ul></details>' : ''; }
     ["late", "missing", "under", "over"].forEach(function(k){
       var d = RES_DEF[k], rows = R[k];
-      h += '<details class="res-sec"' + (rows.length ? " open" : "") + '><summary><b>' + d[0] + '</b> <span class="hint">' + (k === "missing" ? mpLive.length + '명 · ' + cnt("missing") + '일 (전체 ' + rows.length + '건 · 제외 ' + rows.filter(isEx).length + ') · 토·일·공휴일·휴무일, 부재 ' + esc(F.params.excludeLeaveHours || 6) + '시간 이상인 날, 출퇴근 체크 예외자는 처음부터 뺐습니다' : rows.length + '건 · 제외 ' + rows.filter(isEx).length) + '</span></summary><div class="tbl-box" style="max-height:420px"><table class="rec compact"><thead><tr>' + d[1].map(function(cc){ return '<th>' + cc[0] + '</th>'; }).join("") + '<th>제외</th></tr></thead><tbody>' +
+      h += '<details class="res-sec"' + (rows.length ? " open" : "") + '><summary><b>' + d[0] + '</b> <span class="hint">' + (k === "missing" ? mpLive.length + '명 · ' + cnt("missing") + '일 (전체 ' + rows.length + '건 · 제외 ' + rows.filter(isEx).length + ') · 토·일·공휴일·휴무일, 부재 ' + esc(F.params.excludeLeaveHours || 6) + '시간 이상인 날, 출퇴근 체크 예외자는 처음부터 뺐습니다' : rows.length + '건 · 제외 ' + rows.filter(isEx).length) + '</span></summary>' + helpBox(k) + '<div class="tbl-box" style="max-height:420px"><table class="rec compact res-t"><thead><tr>' + d[1].map(function(cc){ return '<th>' + cc[0] + '</th>'; }).join("") + '<th>제외</th></tr></thead><tbody>' +
         (rows.length ? rows.map(function(r){ return '<tr class="' + (isEx(r) ? "ended" : "") + '">' + d[1].map(function(cc){ return '<td' + (cc[2] === "h" ? ' class="n"' : '') + '>' + esc(resVal(r, cc)) + '</td>'; }).join("") + '<td><input type="checkbox" data-ex="' + esc(r.k) + '"' + (isEx(r) ? " checked" : "") + (w ? "" : " disabled") + '></td></tr>'; }).join("") : '<tr><td colspan="' + (d[1].length + 1) + '" class="hint">대상이 없습니다.</td></tr>') +
         '</tbody></table></div></details>';
     });
-    if (R.rest.length) h += '<details class="res-sec"><summary><b>과다 휴게시간 보정 확인</b> <span class="hint">' + R.rest.length + '건 — 표준 휴게(' + esc(F.params.stdRest) + '분)를 넘는 휴게는 근로시간으로 되돌려 미달·초과를 판단합니다. 본인이 직접 추가한 휴게는 체크하면 보정에서 뺍니다.</span></summary><div class="tbl-box" style="max-height:360px"><table class="rec compact"><thead><tr><th>성명</th><th>근무일</th><th>휴게시간</th><th>보정분</th><th>본인 추가(보정 안 함)</th></tr></thead><tbody>' +
+    var NH = R.nh;
+    if (NH){ var nS = 0, hS = 0, hD = 0; NH.people.forEach(function(q){ nS += q.night_h; hS += q.hol_h; hD += q.hol_days; });
+      h += '<details class="res-sec"><summary><b>야간·휴(무)일 근로</b> <span class="hint">' + NH.people.length + '명 · 야간 ' + hhm(r2(nS)) + ' · 휴(무)일 ' + hD + '일 ' + hhm(r2(hS)) + ' — 위반 판단과 별개인 참고 집계입니다</span></summary>' +
+        '<details class="res-help"><summary>산정 기준 보기</summary><ul><li><b>야간 근로</b>: 출근~퇴근 구간 중 22:00~06:00에 해당하는 시간입니다(휴게 시각은 출퇴근 현황에 없어 빼지 않았습니다).</li><li><b>휴(무)일 근로</b>: 근로일이 아닌 날(토·일·공휴일, 근무일구분이 휴일·휴무인 날, 고정근무자의 휴무 요일)의 출근~퇴근 시간에서 휴게시간을 뺀 시간입니다.</li><li>휴직·출퇴근 체크 예외 기간도 기록이 있으면 그대로 집계합니다.</li></ul></details>' +
+        '<div class="tbl-box" style="max-height:420px"><table class="rec compact res-t"><thead><tr><th>성명</th><th>사업부</th><th>부서</th><th>직책</th><th>야간 근로일수</th><th>야간 근로</th><th>휴(무)일 근로일수</th><th>휴(무)일 근로</th></tr></thead><tbody>' +
+        (NH.people.length ? NH.people.map(function(q){ return '<tr><td>' + esc(q.name) + '</td><td>' + esc(q.org || "") + '</td><td>' + esc(q.dept || "") + '</td><td>' + esc(q.pos || "") + '</td><td>' + (q.night_days || "-") + '</td><td>' + (q.night_h ? hhm(q.night_h) : "-") + '</td><td>' + (q.hol_days || "-") + '</td><td>' + (q.hol_h ? hhm(q.hol_h) : "-") + '</td></tr>'; }).join("") : '<tr><td colspan="8" class="hint">대상이 없습니다.</td></tr>') + '</tbody></table></div>' +
+        (NH.rows.length ? '<details class="res-help"><summary>날짜별 명단 ' + NH.rows.length + '건</summary><div class="tbl-box" style="max-height:420px"><table class="rec compact res-t"><thead><tr><th>성명</th><th>사업부</th><th>부서</th><th>직책</th><th>날짜</th><th>구분</th><th>출근</th><th>퇴근</th><th>휴게</th><th>휴(무)일 근로</th><th>야간 근로</th></tr></thead><tbody>' +
+          NH.rows.map(function(r){ return '<tr><td>' + esc(r.name) + '</td><td>' + esc(r.org || "") + '</td><td>' + esc(r.dept || "") + '</td><td>' + esc(r.pos || "") + '</td><td>' + esc(r.date) + '</td><td>' + esc(r.kind) + '</td><td>' + esc(r.cin) + '</td><td>' + esc(r.cout) + '</td><td>' + esc(r.rest) + '</td><td>' + (r.hol_h ? hhm(r.hol_h) : "-") + '</td><td>' + (r.night_h ? hhm(r.night_h) : "-") + '</td></tr>'; }).join("") + '</tbody></table></div></details>' : '') + '</details>'; }
+    if (R.rest.length) h += '<details class="res-sec"><summary><b>과다 휴게시간 보정 확인</b> <span class="hint">' + R.rest.length + '건 — 표준 휴게(' + esc(F.params.stdRest) + '분)를 넘는 휴게는 근로시간으로 되돌려 미달·초과를 판단합니다. 본인이 직접 추가한 휴게는 체크하면 보정에서 뺍니다.</span></summary><div class="tbl-box" style="max-height:360px"><table class="rec compact res-t"><thead><tr><th>성명</th><th>근무일</th><th>휴게시간</th><th>보정분</th><th>본인 추가(보정 안 함)</th></tr></thead><tbody>' +
       R.rest.map(function(r){ return '<tr><td>' + esc(r.name) + '</td><td>' + esc(r.date) + '</td><td>' + esc(r.rest) + '</td><td>' + hhmm(r.excess) + '</td><td><input type="checkbox" data-rs="' + esc(r.k) + '"' + (F.restSelf[r.k] ? " checked" : "") + '></td></tr>'; }).join("") + '</tbody></table></div></details>';
     h += '<div class="modal-actions" style="margin-top:14px"><button class="btn sm ghost" id="resXlsx" style="margin-right:auto">결과 엑셀 내려받기</button>' + (w ? (function(){ var pv = ATT.months.filter(function(m){ return m.year === F.year && m.month === F.month && m.site === F.site; })[0], nv = pv ? Math.max(verList(pv).length, 1) + 1 : 1;
         return '<span class="hint" style="font-size:12px">저장할 때마다 「저장 이력」에 버전으로 쌓입니다' + (R.fromSaved ? "" : " · 올린 원본 파일도 함께 보관합니다") + '.</span>' +
           '<input id="verName" placeholder="버전 이름 (예: ' + nv + '차 저장, 정정 반영 최종)" style="min-width:220px;padding:7px 10px;border:1px solid var(--line);border-radius:8px;font-family:inherit">' +
           '<label style="display:flex;align-items:center;gap:5px;font-size:13px;white-space:nowrap"><input type="checkbox" id="verFinal"> 최종으로 지정</label><button class="btn primary" id="saveMonth">저장</button>'; })() : '') + '</div></section>';
     host.innerHTML = h;
+    if (keepV){ var ds = $all("details", host), bx = $all(".tbl-box", host); ds.forEach(function(d, i){ if (i < keepV.open.length) d.open = keepV.open[i]; }); bx.forEach(function(b, i){ if (keepV.sc[i]){ b.scrollTop = keepV.sc[i][0]; b.scrollLeft = keepV.sc[i][1]; } }); window.scrollTo(0, keepV.y); }
     $all("[data-ex]", host).forEach(function(cb){ cb.onchange = function(){ F.ex[cb.dataset.ex] = cb.checked; drawResult(c); }; });
     $all("[data-mday]", host).forEach(function(b){ b.onclick = function(){ var r = R.missing.filter(function(x){ return x.k === b.dataset.mday; })[0]; if (r){ F.ex[r.k] = !isEx(r); drawResult(c); } }; });
     $all("[data-mex]", host).forEach(function(cb){ cb.onchange = function(){ R.missing.forEach(function(r){ if (r.name === cb.dataset.mex) F.ex[r.k] = cb.checked; }); drawResult(c); }; });
@@ -4671,6 +4715,8 @@
     ["late", "missing", "under", "over"].forEach(function(k){ var d = RES_DEF[k];
       var aoa = [d[1].map(function(cc){ return cc[0]; }).concat(["제외"])].concat(R[k].map(function(r){ return d[1].map(function(cc){ return resVal(r, cc); }).concat([isEx(r) ? "제외" : ""]); }));
       XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), d[0].slice(0, 30)); });
+    if (R.nh){ XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["성명", "사업부", "부서", "직책", "야간 근로일수", "야간 근로", "휴(무)일 근로일수", "휴(무)일 근로"]].concat(R.nh.people.map(function(q){ return [q.name, q.org || "", q.dept || "", q.pos || "", q.night_days || 0, hhm(q.night_h || 0), q.hol_days || 0, hhm(q.hol_h || 0)]; }))), "야간·휴일 사람별");
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["성명", "사업부", "부서", "직책", "날짜", "구분", "출근", "퇴근", "휴게", "휴(무)일 근로", "야간 근로"]].concat(R.nh.rows.map(function(r){ return [r.name, r.org || "", r.dept || "", r.pos || "", r.date, r.kind, r.cin, r.cout, r.rest, hhm(r.hol_h || 0), hhm(r.night_h || 0)]; }))), "야간·휴일 날짜별"); }
     XLSX.writeFile(wb, "근태 점검 결과_" + label + ".xlsx"); logp("att.violations", "export", "자동 필터링 " + label);
   }
   /* ---------- v39: 저장 이력 (버전) ----------
@@ -4729,6 +4775,7 @@
       fl.file = null;
     }
     function pack(k){ return R[k].map(function(r){ var o = Object.assign({}, r); o.ex = isEx(r); delete o.exd; return o; }); }
+    if (!R.fromSaved){ if (R.nh) p.nh = R.nh; else delete p.nh; }
     var data = { params: verClean(p), late: pack("late"), missing: pack("missing"), under: pack("under"), over: pack("over") };
     try { var vers = await verLegacy(prev); } catch(e){ fail("이전 저장본을 이력으로 보관하지 못했습니다: " + (e.message || e)); return; }
     var id = "v" + Date.now(), vpath = verPath(F.year, F.month, F.site, id), err = await verPut(vpath, data);
@@ -4742,7 +4789,7 @@
     btn.disabled = false; btn.textContent = "저장";
     if (r.error || !r.data || !r.data.length){ alert("저장하지 못했습니다: " + errMsg(r)); return; }
     ATT.months = ATT.months.filter(function(m){ return !(m.year === F.year && m.month === F.month && m.site === F.site); }).concat([r.data[0]]);
-    var keepParams = Object.assign({}, p); delete keepParams.workdays; delete keepParams.minHours; delete keepParams.maxHours; delete keepParams.excludeMonth; delete keepParams.holidays; delete keepParams.holYm; delete keepParams.rosterSrc;
+    var keepParams = Object.assign({}, p); delete keepParams.workdays; delete keepParams.minHours; delete keepParams.maxHours; delete keepParams.excludeMonth; delete keepParams.holidays; delete keepParams.holYm; delete keepParams.rosterSrc; delete keepParams.nh; delete keepParams.baseUsed;
     saveSetting("params", keepParams);
     loadSavedMonth(Object.assign({}, r.data[0], data, { params: Object.assign({}, data.params, { versions: vers }) })); F.verId = id; violQ = quarterOf(F.year, F.month); logp("att.violations", "month", F.year + "-" + F.month + " " + F.site + " · " + ver.name + (asFinal ? " (최종)" : ""));
     toast("「" + ver.name + "」으로 저장했습니다." + (rep === ver ? (asFinal ? " 최종으로 지정되어 대시보드에 반영됩니다." : " 최종 지정 전까지 가장 최근 저장본으로 대시보드에 반영됩니다.") : " 대시보드에는 최종으로 지정한 「" + rep.name + "」이 계속 표시됩니다."));
