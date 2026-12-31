@@ -4332,6 +4332,9 @@
   }
   function holText(y, mo){ var p = y + "-" + pad(mo); if (HOL[y]){ var M = HOL[y].map; return Object.keys(M).sort().filter(function(k){ return k.slice(0, 7) === p; }).map(function(k){ return k + " (" + M[k] + ")"; }).join(", "); } return Object.keys(KR_HOL).filter(function(k){ return k.slice(0, 7) === p; }).map(function(k){ return k + " (" + KR_HOL[k] + ")"; }).join(", "); }
   function holSet(t){ var s = {}; String(t || "").replace(/(\d{4})-(\d{2})-(\d{2})/g, function(m){ s[m] = 1; return m; }); return s; }
+  function attBase(p, y, mo){ p = p || {}; var auto = workdaysIn(y, mo, holSet(p.holidays)), wd = +p.workdays > 0 ? +p.workdays : auto;
+    var mn = +p.minHours > 0 ? +p.minHours : wd * 8, mx = +p.maxHours > 0 ? +p.maxHours : wd * 8 + 10;
+    return { wd: wd, wdAuto: !(+p.workdays > 0), autoWd: auto, min: mn, max: mx, minAuto: !(+p.minHours > 0), maxAuto: !(+p.maxHours > 0) }; }
   function workdaysIn(y, mo, hs){ var n = 0, d = new Date(y, mo - 1, 1); while (d.getMonth() === mo - 1){ if (d.getDay() >= 1 && d.getDay() <= 5 && !hs[ymd(d)]) n++; d.setDate(d.getDate() + 1); } return n; }
   // 시간(소수) → 144:40
   function hhm(h){ if (h == null || h === "") return ""; var t = Math.round((+h || 0) * 60), s = t < 0 ? "-" : ""; t = Math.abs(t); return s + pad(Math.floor(t / 60)) + ":" + pad(t % 60); }
@@ -4457,7 +4460,7 @@
         if (req > 0){ wd++; if (offDay(name, d, b)){ off++; req = 0; } }
         dm += req - std; d.setDate(d.getDate() + 1); }
       return { h: dm / 60, label: Object.keys(labels).filter(Boolean).join(", "), full: wd > 0 && off === wd }; }
-    var minH = +p.minHours || 0, maxH = +p.maxHours || 0, deltas = {};
+    var AB = attBase(p, F.year, F.month), minH = AB.min, maxH = AB.max, deltas = {};
     function delta(name){ return deltas[name] || (deltas[name] = personalDelta(name)); }
     if (f2 && minH){
       var seen = {};
@@ -4489,7 +4492,7 @@
     if (!F.params){ F.params = Object.assign({}, DEF_PARAMS, setting("params", {})); }
     if (!F.params.holidays && F.params.holYm !== F.year + "-" + F.month){ F.params.holidays = holText(F.year, F.month); F.params.holYm = F.year + "-" + F.month; }
     var saved = ATT.months.filter(function(m){ return m.year === F.year && m.month === F.month && m.site === F.site; })[0];
-    var wd = workdaysIn(F.year, F.month, holSet(F.params.holidays));
+    var wd = workdaysIn(F.year, F.month, holSet(F.params.holidays)), AB = attBase(F.params, F.year, F.month);
     var h = '<div class="hint" style="font-size:12.5px;margin-bottom:12px">WORKS에서 내려받은 출퇴근 현황·근로시간 현황 엑셀을 올리면 지각·출퇴근 누락·의무 근로시간 미달·최대 근로시간 초과 대상을 자동으로 뽑습니다. 계산은 이 브라우저 안에서 하고, 「월 결과 저장」을 누르면 결과와 원본 파일이 포털에 보관됩니다. 그룹웨어가 바뀌면 「열 매핑」만 다시 맞추면 됩니다.</div>' +
       '<section class="panel" style="margin-top:0"><div class="step-h"><span class="n">1</span><b>기간·사업장</b></div><div class="rec-tools">' +
       '<select id="fy">' + [now.getFullYear() - 1, now.getFullYear(), now.getFullYear() + 1].map(function(y){ return '<option' + (y === F.year ? " selected" : "") + '>' + y + '</option>'; }).join("") + '</select>' +
@@ -4497,11 +4500,11 @@
       '<select id="fs">' + sites().map(function(s){ return '<option' + (s === F.site ? " selected" : "") + '>' + esc(s) + '</option>'; }).join("") + '</select>' +
       (can("att.violations", "edit") ? '<button class="btn sm ghost" id="siteEd">사업장 목록 편집</button>' : '') +
       (saved ? '<span class="badge good">저장된 결과 있음 · 버전 ' + Math.max(1, verList(saved).length) + '개' + (saved.params && saved.params.finalId ? ' · 최종 지정됨' : ' · 최종 미지정') + '</span> <a href="#/c/att/violations/hist" id="goHist" style="font-size:12.5px">저장 이력 보기</a>' + (F.savedId !== saved.id ? '<button class="btn sm" id="loadSaved">대시보드 반영 버전 불러오기</button>' : '') : '<span class="hint" style="font-size:12px">이 달은 아직 저장된 결과가 없습니다.</span>') + '</div></section>' +
-      '<section class="panel"><div class="step-h"><span class="n">2</span><b>기준값</b><span class="hint" style="font-size:12px">이 달 소정근로일(평일 − 공휴일) ' + wd + '일 · 소정근로일을 입력하면 의무(8H×소정근로일)·최대(+10H)가 자동 계산됩니다.</span></div>' +
+      '<section class="panel"><div class="step-h"><span class="n">2</span><b>기준값</b><span class="hint" style="font-size:12px">이 달 소정근로일(평일 − 공휴일) ' + wd + '일 · 비워 두면 소정근로일 기준으로 의무(8H×소정근로일)·최대(의무+10H)를 자동 산정해 판단하고, 직접 입력한 칸만 그 값으로 판단합니다. 지금 적용: 소정근로일 <b id="abWd">' + AB.wd + '</b>일 · 의무 <b id="abMin">' + hhm(AB.min) + '</b> · 최대 <b id="abMax">' + hhm(AB.max) + '</b></span></div>' +
       '<div class="pgrid">' +
       '<label>소정근로일<input id="pw" type="number" value="' + esc(F.params.workdays) + '" placeholder="' + wd + '"></label>' +
-      '<label>월 의무 근로시간(h)<input id="pmin" type="number" step="0.01" value="' + esc(F.params.minHours) + '"></label>' +
-      '<label>월 최대 근로시간(h)<input id="pmax" type="number" step="0.01" value="' + esc(F.params.maxHours) + '"></label>' +
+      '<label>월 의무 근로시간(h)<input id="pmin" type="number" step="0.01" value="' + esc(F.params.minHours) + '" placeholder="자동 ' + AB.wd * 8 + '"></label>' +
+      '<label>월 최대 근로시간(h)<input id="pmax" type="number" step="0.01" value="' + esc(F.params.maxHours) + '" placeholder="자동 ' + (AB.wd * 8 + 10) + '"></label>' +
       '<label>지각 기준 시각<input id="plate" value="' + esc(F.params.lateTime) + '"></label>' +
       '<label>표준 휴게(분)<input id="prest" type="number" value="' + esc(F.params.stdRest) + '"></label>' +
       '<label>누락 확인 제외 부재(시간 이상 · 6h·8h 부재일)<input id="pexl" type="number" value="' + esc(F.params.excludeLeaveHours) + '"></label>' +
@@ -4539,7 +4542,10 @@
     $("#fm").onchange = function(e){ F.params.holidays = ""; F.month = +e.target.value; F.result = null; F.savedId = null; vFilter(c); };
     $("#fs").onchange = function(e){ F.site = e.target.value; F.result = null; F.savedId = null; vFilter(c); };
     if ($("#siteEd")) $("#siteEd").onclick = function(){ var v = window.prompt("사업장 목록 (쉼표로 구분)", sites().join(", ")); if (v == null) return; var l = splitList(v); if (!l.length) return; saveSetting("sites", l).then(function(ok){ if (ok){ F.site = l[0]; vFilter(c); } }); };
-    $("#pw").addEventListener("input", function(){ var n = +$("#pw").value; if (n){ $("#pmin").value = n * 8; $("#pmax").value = n * 8 + 10; } });
+    function showBase(){ var b = attBase({ workdays: $("#pw").value, minHours: $("#pmin").value, maxHours: $("#pmax").value, holidays: $("#phol").value }, F.year, F.month);
+      $("#pmin").placeholder = "자동 " + b.wd * 8; $("#pmax").placeholder = "자동 " + (b.wd * 8 + 10);
+      $("#abWd").textContent = b.wd; $("#abMin").textContent = hhm(b.min); $("#abMax").textContent = hhm(b.max); }
+    ["#pw", "#pmin", "#pmax", "#phol"].forEach(function(q){ if ($(q)) $(q).addEventListener("input", showBase); });
     $all(".pgrid input", host).forEach(function(i){ i.addEventListener("change", function(){ readParams(); if (F.files.f1 || F.files.f2){ F.result = computeAll(); drawResult(c); } }); });
     $all("[data-up]", host).forEach(function(inp){ inp.onchange = function(){ var file = inp.files[0]; if (file) readUpload(c, inp.dataset.up, file); }; });
     $all("select[data-map]", host).forEach(function(s){ s.onchange = function(){ var fl = F.files[s.dataset.map]; fl.map[s.dataset.f] = s.value; saveSetting("map_" + s.dataset.map, fl.map); readParams(); F.result = computeAll(); vFilter(c); }; });
@@ -4603,8 +4609,8 @@
       '<div class="kpis" style="margin:6px 0 12px">' +
       '<div class="kpi"><div class="k">지각</div><div class="v">' + cnt("late") + '<small>건</small></div><div class="s">' + Object.keys(lateP).length + '명</div></div>' +
       '<div class="kpi"><div class="k">출퇴근 체크 누락</div><div class="v">' + mpLive.length + '<small>명</small></div><div class="s">' + cnt("missing") + '일</div></div>' +
-      '<div class="kpi"><div class="k">의무 근로시간 미달</div><div class="v">' + cnt("under") + '<small>명</small></div><div class="s">' + (F.params.minHours ? "기준 " + hhm(F.params.minHours) : '<span style="color:var(--danger-700)">기준값 미입력</span>') + '</div></div>' +
-      '<div class="kpi"><div class="k">최대 근로시간 초과</div><div class="v">' + cnt("over") + '<small>명</small></div><div class="s">' + (F.params.maxHours ? "기준 " + hhm(F.params.maxHours) : '<span style="color:var(--danger-700)">기준값 미입력</span>') + '</div></div></div>' +
+      '<div class="kpi"><div class="k">의무 근로시간 미달</div><div class="v">' + cnt("under") + '<small>명</small></div><div class="s">' + (function(){ var b = attBase(F.params, F.year, F.month); return "기준 " + hhm(b.min) + (b.minAuto ? " (자동 · " + b.wd + "일)" : ""); })() + '</div></div>' +
+      '<div class="kpi"><div class="k">최대 근로시간 초과</div><div class="v">' + cnt("over") + '<small>명</small></div><div class="s">' + (function(){ var b = attBase(F.params, F.year, F.month); return "기준 " + hhm(b.max) + (b.maxAuto ? " (자동 · " + b.wd + "일)" : ""); })() + '</div></div></div>' +
       '<p class="hint" style="font-size:12px;margin:0 0 10px">확인 후 대상이 아니면 「제외」를 체크하세요. 제외한 건은 저장·분기 집계·대시보드에서 빠집니다. 퇴사·휴직·배우자출산휴가·입사 전·이번 달 제외는 「제외」가 기본으로 체크되어 있습니다. 사업부·직책·입·퇴사는 5번에 올린 인원 현황(없으면 포털 재직자 현황) 기준입니다.</p>';
     ["late", "missing", "under", "over"].forEach(function(k){
       var d = RES_DEF[k], rows = R[k];
@@ -4674,7 +4680,7 @@
   async function saveMonth(c, btn){
     var R = F.result, p = F.params;
     if (!R.fromSaved) p.rosterSrc = F.files.f3 ? "자동 필터링에 올린 " + F.files.f3.name + " (" + F.files.f3.staff.length + "명)" : "포털 재직자 현황(" + todayStr() + " 기준)";
-    if (!R.fromSaved && (!p.minHours || !p.maxHours) && !confirm("의무·최대 근로시간 기준값이 비어 있어 미달·초과 결과가 없습니다. 그래도 저장할까요?")) return;
+    if (!R.fromSaved){ var ab0 = attBase(p, F.year, F.month); p.baseUsed = { workdays: ab0.wd, min: ab0.min, max: ab0.max, auto: ab0.minAuto || ab0.maxAuto }; }
     var prev = ATT.months.filter(function(m){ return m.year === F.year && m.month === F.month && m.site === F.site; })[0];
     var asFinal = !!($("#verFinal") && $("#verFinal").checked), vname = ($("#verName") && $("#verName").value.trim()) || "";
     btn.disabled = true; btn.textContent = "저장 중…";
