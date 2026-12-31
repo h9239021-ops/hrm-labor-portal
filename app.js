@@ -4212,7 +4212,7 @@
      근태 위반자 관리: 대시보드 / 자동 필터링 / 원본 데이터 / 조치 대상 목록 / 메일 발송
      (그룹웨어가 바뀌면 열 매핑·기준값만 다시 맞추면 되도록 설정은 DB에 보관)
      ===================================================================== */
-  var VIOL_TABS = [["dash", "대시보드"], ["filter", "자동 필터링"], ["targets", "조치 대상 목록"], ["mail", "메일 발송"], ["raw", "원본 데이터"]];
+  var VIOL_TABS = [["dash", "대시보드"], ["filter", "자동 필터링"], ["hist", "저장 이력"], ["targets", "조치 대상 목록"], ["mail", "메일 발송"], ["raw", "원본 데이터"]];
   var BUCKET = "portal-files";
   var ATT = { loaded: false, months: [], settings: {}, mails: [] };
   var violQ = "", violSite = "", dashYear = null, dashSite = "";
@@ -4249,7 +4249,7 @@
       var dq = ATT.months.map(function(m){ return quarterOf(m.year, m.month); }).concat((S.recs["att.violations"] || []).map(function(x){ return x.data.quarter; })).filter(Boolean).sort();
       violQ = dq[dq.length - 1] || curQuarter();
     }
-    ({ dash: vDash, filter: vFilter, raw: vRaw, targets: vTargets, mail: vMail })[sub](c);
+    ({ dash: vDash, filter: vFilter, hist: vHist, raw: vRaw, targets: vTargets, mail: vMail })[sub](c);
   }
   function allQuarters(){
     var s = {}; ATT.months.forEach(function(m){ s[quarterOf(m.year, m.month)] = 1; });
@@ -4486,7 +4486,7 @@
       '<select id="fm">' + [1,2,3,4,5,6,7,8,9,10,11,12].map(function(m){ return '<option value="' + m + '"' + (m === F.month ? " selected" : "") + '>' + m + '월</option>'; }).join("") + '</select>' +
       '<select id="fs">' + sites().map(function(s){ return '<option' + (s === F.site ? " selected" : "") + '>' + esc(s) + '</option>'; }).join("") + '</select>' +
       (can("att.violations", "edit") ? '<button class="btn sm ghost" id="siteEd">사업장 목록 편집</button>' : '') +
-      (saved ? '<span class="badge good">저장된 결과 있음 · ' + esc(String(saved.saved_at || "").slice(0, 10)) + ' ' + esc(saved.saved_by || "") + '</span>' + (F.savedId !== saved.id ? '<button class="btn sm" id="loadSaved">저장된 결과 불러오기</button>' : '') : '<span class="hint" style="font-size:12px">이 달은 아직 저장된 결과가 없습니다.</span>') + '</div></section>' +
+      (saved ? '<span class="badge good">저장된 결과 있음 · 버전 ' + Math.max(1, verList(saved).length) + '개' + (saved.params && saved.params.finalId ? ' · 최종 지정됨' : ' · 최종 미지정') + '</span> <a href="#/c/att/violations/hist" id="goHist" style="font-size:12.5px">저장 이력 보기</a>' + (F.savedId !== saved.id ? '<button class="btn sm" id="loadSaved">대시보드 반영 버전 불러오기</button>' : '') : '<span class="hint" style="font-size:12px">이 달은 아직 저장된 결과가 없습니다.</span>') + '</div></section>' +
       '<section class="panel"><div class="step-h"><span class="n">2</span><b>기준값</b><span class="hint" style="font-size:12px">이 달 소정근로일(평일 − 공휴일) ' + wd + '일 · 소정근로일을 입력하면 의무(8H×소정근로일)·최대(+10H)가 자동 계산됩니다.</span></div>' +
       '<div class="pgrid">' +
       '<label>소정근로일<input id="pw" type="number" value="' + esc(F.params.workdays) + '" placeholder="' + wd + '"></label>' +
@@ -4604,7 +4604,10 @@
     });
     if (R.rest.length) h += '<details class="res-sec"><summary><b>과다 휴게시간 보정 확인</b> <span class="hint">' + R.rest.length + '건 — 표준 휴게(' + esc(F.params.stdRest) + '분)를 넘는 휴게는 근로시간으로 되돌려 미달·초과를 판단합니다. 본인이 직접 추가한 휴게는 체크하면 보정에서 뺍니다.</span></summary><div class="tbl-box" style="max-height:360px"><table class="rec compact"><thead><tr><th>성명</th><th>근무일</th><th>휴게시간</th><th>보정분</th><th>본인 추가(보정 안 함)</th></tr></thead><tbody>' +
       R.rest.map(function(r){ return '<tr><td>' + esc(r.name) + '</td><td>' + esc(r.date) + '</td><td>' + esc(r.rest) + '</td><td>' + hhmm(r.excess) + '</td><td><input type="checkbox" data-rs="' + esc(r.k) + '"' + (F.restSelf[r.k] ? " checked" : "") + '></td></tr>'; }).join("") + '</tbody></table></div></details>';
-    h += '<div class="modal-actions" style="margin-top:14px"><button class="btn sm ghost" id="resXlsx" style="margin-right:auto">결과 엑셀 내려받기</button>' + (w ? '<span class="hint" style="font-size:12px">저장하면 같은 연·월·사업장 결과를 덮어씁니다' + (R.fromSaved ? "" : " · 올린 원본 파일도 함께 보관합니다") + '.</span><button class="btn primary" id="saveMonth">월 결과 저장</button>' : '') + '</div></section>';
+    h += '<div class="modal-actions" style="margin-top:14px"><button class="btn sm ghost" id="resXlsx" style="margin-right:auto">결과 엑셀 내려받기</button>' + (w ? (function(){ var pv = ATT.months.filter(function(m){ return m.year === F.year && m.month === F.month && m.site === F.site; })[0], nv = pv ? Math.max(verList(pv).length, 1) + 1 : 1;
+        return '<span class="hint" style="font-size:12px">저장할 때마다 「저장 이력」에 버전으로 쌓입니다' + (R.fromSaved ? "" : " · 올린 원본 파일도 함께 보관합니다") + '.</span>' +
+          '<input id="verName" placeholder="버전 이름 (예: ' + nv + '차 저장, 정정 반영 최종)" style="min-width:220px;padding:7px 10px;border:1px solid var(--line);border-radius:8px;font-family:inherit">' +
+          '<label style="display:flex;align-items:center;gap:5px;font-size:13px;white-space:nowrap"><input type="checkbox" id="verFinal"> 최종으로 지정</label><button class="btn primary" id="saveMonth">저장</button>'; })() : '') + '</div></section>';
     host.innerHTML = h;
     $all("[data-ex]", host).forEach(function(cb){ cb.onchange = function(){ F.ex[cb.dataset.ex] = cb.checked; drawResult(c); }; });
     $all("[data-mday]", host).forEach(function(b){ b.onclick = function(){ var r = R.missing.filter(function(x){ return x.k === b.dataset.mday; })[0]; if (r){ F.ex[r.k] = !isEx(r); drawResult(c); } }; });
@@ -4621,32 +4624,136 @@
       XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), d[0].slice(0, 30)); });
     XLSX.writeFile(wb, "근태 점검 결과_" + label + ".xlsx"); logp("att.violations", "export", "자동 필터링 " + label);
   }
+  /* ---------- v39: 저장 이력 (버전) ----------
+     같은 연·월·사업장 결과를 저장할 때마다 버전으로 쌓는다. 버전 내용은 portal-files 버킷(att/ver/…json)에 두고,
+     portal_att_months 한 행에는 대표 버전(최종, 없으면 가장 최근 저장본)의 결과와 버전 목록(params.versions)을 둔다.
+     대시보드·조치 대상 목록·메일은 지금처럼 이 행(= 대표 버전)을 읽는다. */
+  function fmtAt(x){ var d = new Date(x || ""); return isNaN(d) ? String(x || "").slice(0, 16) : ymd(d) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes()); }
+  function verList(m){ return (m && m.params && m.params.versions) || []; }
+  function verPath(y, mo, site, id){ return "att/ver/" + y + "/" + pad(mo) + "/site" + Math.max(0, sites().indexOf(site)) + "/" + id + ".json"; }
+  function verClean(p){ var o = Object.assign({}, p || {}); delete o.versions; delete o.repId; delete o.finalId; return o; }
+  function verData(d){ return { params: verClean(d.params), late: d.late || [], missing: d.missing || [], under: d.under || [], over: d.over || [] }; }
+  function verCounts(d){ var mp = {}; live(d.missing).forEach(function(r){ mp[r.name] = 1; }); return { late: live(d.late).length, missing: live(d.missing).length, missP: Object.keys(mp).length, under: live(d.under).length, over: live(d.over).length }; }
+  async function verPut(path, obj){ var up = await sb.storage.from(BUCKET).upload(path, new Blob([JSON.stringify(obj)], { type: "application/json" }), { upsert: true, contentType: "application/json" }); return up.error; }
+  async function verGet(m, v){ if ((m.params && m.params.repId === v.id) || !verList(m).length) return verData(m); var r = await sb.storage.from(BUCKET).download(v.path); if (r.error) throw r.error; return JSON.parse(await r.data.text()); }
+  // 버전 기능 이전에 저장된 결과를 첫 버전(「기존 저장본」)으로 보관
+  async function verLegacy(m){
+    if (!m || verList(m).length) return verList(m).slice();
+    var id = "v" + (Date.parse(m.saved_at || "") || (Date.now() - 1000)), path = verPath(m.year, m.month, m.site, id), err = await verPut(path, verData(m));
+    if (err) throw err;
+    return [{ id: id, name: "기존 저장본", at: m.saved_at || "", by: m.saved_by || "", path: path, counts: verCounts(m) }];
+  }
+  async function verWriteRow(m, vers, rep, repData){
+    var fin = vers.filter(function(v){ return v.final; })[0];
+    var rec = { params: Object.assign({}, repData.params, { versions: vers, repId: rep.id, finalId: fin ? fin.id : null }), late: repData.late, missing: repData.missing, under: repData.under, over: repData.over };
+    var r = await sb.from("portal_att_months").update(rec).eq("id", m.id).select("*");
+    if (r.error || !r.data || !r.data.length) throw new Error(errMsg(r));
+    ATT.months = ATT.months.map(function(x){ return x.id === m.id ? r.data[0] : x; }); return r.data[0];
+  }
+  async function verSetFinal(m, vid, on){
+    var vers = (await verLegacy(m)).map(function(v){ return Object.assign({}, v, { final: on ? v.id === vid : false }); });
+    var fin = vers.filter(function(v){ return v.final; })[0], rep = fin || vers[vers.length - 1];
+    return verWriteRow(m, vers, rep, await verGet(m, rep));
+  }
+  async function verDelete(m, vid){
+    var vers = verList(m), v = vers.filter(function(x){ return x.id === vid; })[0]; if (!v) return m;
+    var rm = await sb.storage.from(BUCKET).remove([v.path]); if (rm.error) throw rm.error;
+    var rest = vers.filter(function(x){ return x.id !== vid; }), fin = rest.filter(function(x){ return x.final; })[0], rep = fin || rest[rest.length - 1];
+    return verWriteRow(m, rest, rep, await verGet(m, rep));
+  }
   async function saveMonth(c, btn){
     var R = F.result, p = F.params;
     if (!R.fromSaved) p.rosterSrc = F.files.f3 ? "자동 필터링에 올린 " + F.files.f3.name + " (" + F.files.f3.staff.length + "명)" : "포털 재직자 현황(" + todayStr() + " 기준)";
     if (!R.fromSaved && (!p.minHours || !p.maxHours) && !confirm("의무·최대 근로시간 기준값이 비어 있어 미달·초과 결과가 없습니다. 그래도 저장할까요?")) return;
-    btn.disabled = true; btn.textContent = "저장 중…";
     var prev = ATT.months.filter(function(m){ return m.year === F.year && m.month === F.month && m.site === F.site; })[0];
+    var asFinal = !!($("#verFinal") && $("#verFinal").checked), vname = ($("#verName") && $("#verName").value.trim()) || "";
+    btn.disabled = true; btn.textContent = "저장 중…";
+    function fail(msg){ alert(msg); btn.disabled = false; btn.textContent = "저장"; }
     var files = (prev && prev.files) || [], siteIdx = Math.max(0, sites().indexOf(F.site));
     for (var k in F.files){
       var fl = F.files[k]; if (!fl || !fl.file) continue;
       var ext = (fl.name.split(".").pop() || "xlsx").toLowerCase().replace(/[^a-z0-9]/g, "");
       var path = "att/" + F.year + "/" + pad(F.month) + "/site" + siteIdx + "/" + k + "-" + Date.now() + "." + ext;
       var up = await sb.storage.from(BUCKET).upload(path, fl.file, { upsert: false });
-      if (up.error){ alert("원본 파일을 보관하지 못했습니다: " + up.error.message); btn.disabled = false; btn.textContent = "월 결과 저장"; return; }
+      if (up.error){ fail("원본 파일을 보관하지 못했습니다: " + up.error.message); return; }
       files = files.concat([{ kind: k === "f1" ? "출퇴근 현황" : "근로시간 현황", path: path, name: fl.name, size: fl.file.size, at: new Date().toISOString(), by: me.email }]);
       fl.file = null;
     }
     function pack(k){ return R[k].map(function(r){ var o = Object.assign({}, r); o.ex = isEx(r); delete o.exd; return o; }); }
-    var rec = { year: F.year, month: F.month, site: F.site, params: p, late: pack("late"), missing: pack("missing"), under: pack("under"), over: pack("over"), files: files, saved_by: me.email, saved_at: new Date().toISOString() };
+    var data = { params: verClean(p), late: pack("late"), missing: pack("missing"), under: pack("under"), over: pack("over") };
+    try { var vers = await verLegacy(prev); } catch(e){ fail("이전 저장본을 이력으로 보관하지 못했습니다: " + (e.message || e)); return; }
+    var id = "v" + Date.now(), vpath = verPath(F.year, F.month, F.site, id), err = await verPut(vpath, data);
+    if (err){ fail("버전을 저장하지 못했습니다: " + err.message); return; }
+    var ver = { id: id, name: vname || (vers.length + 1) + "차 저장", at: new Date().toISOString(), by: me.email, path: vpath, counts: verCounts(data) };
+    if (asFinal) vers.forEach(function(v){ v.final = false; }), ver.final = true;
+    vers = vers.concat([ver]);
+    var fin = vers.filter(function(v){ return v.final; })[0], rep = fin || ver, repData = rep === ver ? data : verData(prev);
+    var rec = { year: F.year, month: F.month, site: F.site, params: Object.assign({}, repData.params, { versions: vers, repId: rep.id, finalId: fin ? fin.id : null }), late: repData.late, missing: repData.missing, under: repData.under, over: repData.over, files: files, saved_by: me.email, saved_at: new Date().toISOString() };
     var r = await sb.from("portal_att_months").upsert(rec, { onConflict: "year,month,site" }).select("*");
-    btn.disabled = false; btn.textContent = "월 결과 저장";
+    btn.disabled = false; btn.textContent = "저장";
     if (r.error || !r.data || !r.data.length){ alert("저장하지 못했습니다: " + errMsg(r)); return; }
     ATT.months = ATT.months.filter(function(m){ return !(m.year === F.year && m.month === F.month && m.site === F.site); }).concat([r.data[0]]);
     var keepParams = Object.assign({}, p); delete keepParams.workdays; delete keepParams.minHours; delete keepParams.maxHours; delete keepParams.excludeMonth; delete keepParams.holidays; delete keepParams.holYm; delete keepParams.rosterSrc;
     saveSetting("params", keepParams);
-    loadSavedMonth(r.data[0]); violQ = quarterOf(F.year, F.month); logp("att.violations", "month", F.year + "-" + F.month + " " + F.site);
-    toast(F.month + "월 결과를 저장했습니다. 조치 대상 목록에서 분기 집계에 반영하세요."); vFilter(c);
+    loadSavedMonth(Object.assign({}, r.data[0], data, { params: Object.assign({}, data.params, { versions: vers }) })); F.verId = id; violQ = quarterOf(F.year, F.month); logp("att.violations", "month", F.year + "-" + F.month + " " + F.site + " · " + ver.name + (asFinal ? " (최종)" : ""));
+    toast("「" + ver.name + "」으로 저장했습니다." + (rep === ver ? (asFinal ? " 최종으로 지정되어 대시보드에 반영됩니다." : " 최종 지정 전까지 가장 최근 저장본으로 대시보드에 반영됩니다.") : " 대시보드에는 최종으로 지정한 「" + rep.name + "」이 계속 표시됩니다."));
+    vFilter(c);
+  }
+
+  var HV = { y: null, m: null, site: "", open: null, data: null };
+  function vHist(c){
+    var host = $("#vb"), w = can("att.violations", "write"), e = can("att.violations", "edit");
+    var list = ATT.months.slice().sort(function(a, b){ return b.year - a.year || b.month - a.month || a.site.localeCompare(b.site); });
+    if (HV.y == null && list.length){ HV.y = list[0].year; HV.m = list[0].month; HV.site = list[0].site; }
+    var ys = {}; list.forEach(function(m){ ys[m.year] = 1; });
+    var cur = list.filter(function(m){ return m.year === HV.y && m.month === HV.m && m.site === HV.site; })[0];
+    var vers = cur ? verList(cur) : [], legacy = cur && !vers.length;
+    if (legacy) vers = [{ id: "_legacy", name: "기존 저장본 (저장 이력 기능 이전)", at: cur.saved_at, by: cur.saved_by, counts: verCounts(cur), final: false }];
+    var repId = cur && cur.params ? (cur.params.repId || "_legacy") : null;
+    var h = '<p class="hint" style="font-size:12.5px;margin:0 0 12px">자동 필터링에서 「저장」할 때마다 버전이 쌓입니다. 대상자 제외·보정 후 다시 저장해도 이전 버전이 그대로 남고, 언제든 조회하거나 자동 필터링으로 다시 열 수 있습니다. <b>최종</b>으로 지정한 버전(없으면 가장 최근 저장본)이 대시보드·조치 대상 목록·메일 발송에 쓰입니다.</p>' +
+      '<section class="panel" style="margin-top:0"><div class="rec-tools dash-f">' +
+      '<label>연도<select id="hY">' + Object.keys(ys).sort().reverse().map(function(y){ return '<option' + (+y === HV.y ? " selected" : "") + '>' + y + '</option>'; }).join("") + (list.length ? "" : "<option>-</option>") + '</select></label>' +
+      '<label>월<select id="hM">' + [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map(function(mo){ var has = list.some(function(m){ return m.year === HV.y && m.month === mo; }); return '<option value="' + mo + '"' + (mo === HV.m ? " selected" : "") + '>' + mo + '월' + (has ? " ●" : "") + '</option>'; }).join("") + '</select></label>' +
+      '<label>사업장<select id="hS">' + sites().map(function(s){ return '<option' + (s === HV.site ? " selected" : "") + '>' + esc(s) + '</option>'; }).join("") + '</select></label>' +
+      '<span class="grow"></span><span class="hint" style="font-size:12px">● 저장된 결과가 있는 달</span></div>' +
+      '<div class="scrollx"><table class="dt"><thead><tr><th>버전명</th><th>저장일시</th><th>저장한 사람</th><th>지각(건)</th><th>출퇴근 누락(명·일)</th><th>의무근로 미달(명)</th><th>최대근로 초과(명)</th><th>최종</th><th>작업</th></tr></thead><tbody>' +
+      (cur ? vers.slice().reverse().map(function(v){ var isRep = v.id === repId, ct = v.counts || {};
+        return '<tr' + (HV.open === v.id ? ' class="sel"' : '') + '><td class="tl"><b>' + esc(v.name) + '</b>' + (isRep ? ' <span class="bdg ' + (v.final ? "ok" : "neu") + '">대시보드 반영</span>' : '') + '</td><td>' + esc(fmtAt(v.at)) + '</td><td>' + esc(v.by || "") + '</td>' +
+          '<td>' + (ct.late || 0) + '</td><td>' + (ct.missP || 0) + '명 · ' + (ct.missing || 0) + '일</td><td>' + (ct.under || 0) + '</td><td>' + (ct.over || 0) + '</td>' +
+          '<td>' + (v.final ? '<span class="bdg ok">최종</span>' : '') + '</td><td class="acts"><button class="btn sm" data-hv="' + v.id + '">조회</button>' +
+          (w ? (v.final ? '<button class="btn sm ghost" data-hunf="' + v.id + '">최종 해제</button>' : '<button class="btn sm" data-hfin="' + v.id + '">최종으로 지정</button>') : '') +
+          (w ? '<button class="btn sm ghost" data-hedit="' + v.id + '">자동 필터링에서 열기</button>' : '') +
+          (e && !isRep && v.id !== "_legacy" ? '<button class="btn sm ghost" data-hdel="' + v.id + '" style="color:var(--danger-700)">삭제</button>' : '') + '</td></tr>'; }).join("")
+        : '<tr><td colspan="9" class="z" style="padding:18px">' + (HV.y ? HV.y + '년 ' + HV.m + '월 ' + esc(HV.site) + '에 ' : '') + '저장된 결과가 없습니다.</td></tr>') + '</tbody></table></div></section><div id="hDetail"></div>';
+    host.innerHTML = h;
+    function re(){ HV.open = null; HV.data = null; vHist(c); }
+    $("#hY").onchange = function(ev){ HV.y = +ev.target.value; re(); };
+    $("#hM").onchange = function(ev){ HV.m = +ev.target.value; re(); };
+    $("#hS").onchange = function(ev){ HV.site = ev.target.value; re(); };
+    function vOf(id){ return vers.filter(function(v){ return v.id === id; })[0]; }
+    async function dataOf(id){ return id === "_legacy" ? verData(cur) : verGet(cur, vOf(id)); }
+    $all("[data-hv]", host).forEach(function(b){ b.onclick = async function(){ b.disabled = true; try { HV.data = await dataOf(b.dataset.hv); HV.open = b.dataset.hv; vHist(c); var d = $("#hDetail"); if (d) d.scrollIntoView({ behavior: "smooth" }); } catch(err){ b.disabled = false; alert("이 버전을 불러오지 못했습니다: " + (err.message || err)); } }; });
+    async function setF(id, on, b){ b.disabled = true; try { await verSetFinal(cur, id === "_legacy" ? null : id, on); if (id === "_legacy" && on){ var m2 = ATT.months.filter(function(x){ return x.id === cur.id; })[0]; await verSetFinal(m2, verList(m2)[0].id, true); }
+        logp("att.violations", "month", HV.y + "-" + HV.m + " " + HV.site + " · " + (vOf(id) || {}).name + (on ? " 최종 지정" : " 최종 해제")); toast(on ? "최종으로 지정했습니다. 대시보드에 이 버전이 반영됩니다." : "최종 지정을 해제했습니다. 가장 최근 저장본이 대시보드에 반영됩니다."); HV.open = null; HV.data = null; vHist(c); }
+      catch(err){ b.disabled = false; alert("바꾸지 못했습니다: " + (err.message || err)); } }
+    $all("[data-hfin]", host).forEach(function(b){ b.onclick = function(){ setF(b.dataset.hfin, true, b); }; });
+    $all("[data-hunf]", host).forEach(function(b){ b.onclick = function(){ setF(b.dataset.hunf, false, b); }; });
+    $all("[data-hedit]", host).forEach(function(b){ b.onclick = async function(){ b.disabled = true; try { var d = await dataOf(b.dataset.hedit); F.year = cur.year; F.month = cur.month; F.site = cur.site; loadSavedMonth(Object.assign({}, cur, d, { params: Object.assign({}, d.params, { versions: verList(cur) }) })); F.verId = b.dataset.hedit; location.hash = "#/c/att/violations/filter"; } catch(err){ b.disabled = false; alert("불러오지 못했습니다: " + (err.message || err)); } }; });
+    $all("[data-hdel]", host).forEach(function(b){ b.onclick = async function(){ var v = vOf(b.dataset.hdel); if (!confirm("「" + v.name + "」 버전을 삭제할까요? 되돌릴 수 없습니다.")) return; b.disabled = true;
+      try { await verDelete(cur, v.id); logp("att.violations", "month", HV.y + "-" + HV.m + " " + HV.site + " · " + v.name + " 삭제"); re(); } catch(err){ b.disabled = false; alert("삭제하지 못했습니다: " + (err.message || err)); } }; });
+    if (HV.open && HV.data) histDetail(vOf(HV.open), HV.data);
+  }
+  function histDetail(v, d){
+    var box = $("#hDetail"); if (!box || !v) return;
+    var label = HV.y + "-" + pad(HV.m) + " " + HV.site + " · " + v.name;
+    box.innerHTML = '<section class="panel"><div class="panel-head"><div><h2 style="font-size:15px">' + esc(label) + '</h2><div class="desc">' + esc(fmtAt(v.at)) + ' · ' + esc(v.by || "") + (d.params && d.params.rosterSrc ? ' · 인원 현황: ' + esc(d.params.rosterSrc) : '') + ' · 제외 처리된 항목은 뺀 최종 명단입니다.</div></div><div style="display:flex;gap:6px"><button class="btn sm" id="hX">엑셀 다운로드</button><button class="btn sm ghost" id="hC">닫기</button></div></div>' +
+      ["late", "missing", "under", "over"].map(function(k){ var df = RES_DEF[k], rows = live(d[k]), exN = (d[k] || []).length - rows.length;
+        return '<h3 style="font-size:14px;margin:16px 0 6px">' + df[0] + ' <span class="hint" style="font-weight:400">' + rows.length + '건' + (exN ? ' · 제외 ' + exN + '건' : '') + '</span></h3><div class="tbl-box" style="max-height:360px"><table class="dt"><thead><tr>' + df[1].map(function(cc){ return '<th>' + cc[0] + '</th>'; }).join("") + '</tr></thead><tbody>' +
+          (rows.length ? rows.map(function(r){ return '<tr>' + df[1].map(function(cc){ return '<td>' + esc(resVal(r, cc)) + '</td>'; }).join("") + '</tr>'; }).join("") : '<tr><td colspan="' + df[1].length + '" class="z">없음</td></tr>') + '</tbody></table></div>'; }).join("") + '</section>';
+    $("#hC").onclick = function(){ HV.open = null; HV.data = null; box.innerHTML = ""; };
+    $("#hX").onclick = function(){ var wb = XLSX.utils.book_new();
+      ["late", "missing", "under", "over"].forEach(function(k){ var df = RES_DEF[k]; XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([df[1].map(function(cc){ return cc[0]; })].concat(live(d[k]).map(function(r){ return df[1].map(function(cc){ return resVal(r, cc); }); }))), df[0].slice(0, 30)); });
+      XLSX.writeFile(wb, "근태 저장 이력_" + label.replace(/[\\/:*?"<>|]/g, "") + ".xlsx"); logp("att.violations", "export", "저장 이력 " + label); };
   }
 
   /* ---------- 원본 데이터 ---------- */
@@ -4889,6 +4996,7 @@
   function dDelta(v, pv){ if (pv == null) return ""; var d = v - pv; return d === 0 ? '<span class="dlt">–</span>' : '<span class="dlt ' + (d > 0 ? "up" : "dn") + '">' + (d > 0 ? "▲" : "▼") + Math.abs(d) + '</span>'; }
 
   function vDash(c){
+    if (!DB.init){ DB.init = 1; var lm = ATT.months.slice().sort(function(a, b){ return a.year - b.year || a.month - b.month; }).pop(); if (lm){ DB.y = String(lm.year); DB.q = String(Math.floor((lm.month - 1) / 3) + 1); } }
     var host = $("#vb"), years = {}; ATT.months.forEach(function(m){ years[m.year] = 1; });
     var ys = Object.keys(years).map(Number).sort().reverse(), orgOf = dOrgFn();
     var months = dMonths(), items = dItems(months, orgOf, DB.org), S0 = dStat(items);
@@ -4909,26 +5017,50 @@
     var hasOrgData = orgList.some(function(o){ return o !== NO_ORG; });
     // 대상자별 누적
     var per = dPersons(items);
-    var h = '<div class="rec-tools dash-f">' +
+    // ---- v39: 근태 기록 관리 페이지와 같은 화면 (카드 · 사업부별 통계 · 월별 추이 · 분기별 요약) ----
+    var allMs = dMonths(true), allByM = {}; allMs.forEach(function(m){ (allByM[ymKey(m)] = allByM[ymKey(m)] || []).push(m); });
+    var allStat = {}; Object.keys(allByM).forEach(function(k){ allStat[k] = dStat(dItems(allByM[k], orgOf, DB.org)); });
+    var spanKeys = DB.y ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].filter(function(mo){ return !DB.q || Math.floor((mo - 1) / 3) + 1 === +DB.q; }).map(function(mo){ return DB.y + "-" + pad(mo); }) : mKeys.slice();
+    var latest = spanKeys.filter(function(k){ return mStat[k]; }).pop() || null;
+    function ymL(k){ return multiY || !DB.y ? k.slice(2).replace("-", ".") : (+k.slice(5)) + "월"; }
+    function fin(k){ return (allByM[k] || []).every(function(m){ return m.params && m.params.finalId; }); }
+    function tot(s){ return DK.reduce(function(a, k){ return a + dMain(s, k[0]); }, 0); }
+    function card(k, label){
+      var v = latest ? dMain(mStat[latest], k) : null, pk = latest ? prevYm(latest) : null, pv = pk && allStat[pk] ? dMain(allStat[pk], k) : null;
+      var vals = spanKeys.map(function(x){ return mStat[x] ? dMain(mStat[x], k) : null; }), mx = Math.max.apply(null, [1].concat(vals.map(function(x){ return x || 0; })));
+      return '<div class="kc" data-kc="' + k + '" title="누르면 상세 분석이 열립니다"><div class="kc-l">' + label + '</div>' +
+        '<div class="kc-v"><b>' + (v == null ? "-" : v) + '</b>' + (v == null ? '<span class="kc-u">데이터 없음</span>' : '<span class="kc-u">' + dUnit(k) + ' · ' + ymL(latest) + ' 기준</span>' + dBadge(pv, v, dUnit(k))) + '</div>' +
+        (k === "missing" && latest ? '<div class="kc-s">누락 ' + mStat[latest].missing.n + '일</div>' : (k !== "late" && latest ? '<div class="kc-s">합계 ' + hhm(mStat[latest][k].h) + '</div>' : '<div class="kc-s">' + (latest ? mStat[latest].late.pn + '명' : '&nbsp;') + '</div>')) +
+        '<div class="spark">' + spanKeys.map(function(x, i){ var y = vals[i]; return '<i class="' + (x === latest ? "on" : "") + '" style="height:' + (y == null ? 3 : Math.max(6, Math.round(y / mx * 100))) + '%" title="' + ymL(x) + ': ' + (y == null ? "데이터 없음" : y + dUnit(k)) + '"></i>'; }).join("") + '</div>' +
+        '<div class="kc-h">자세히 보기 →</div></div>'; }
+    // 사업부별 통계 (범위 누적 + 전월 대비 합계)
+    var lpk = latest ? prevYm(latest) : null;
+    function orgTot(k, o){ return allByM[k] ? tot(dStat(dItems(allByM[k], orgOf, o))) : null; }
+    var orgTbl = '<table class="dt"><thead><tr><th>사업부</th>' + DK.map(function(k){ return '<th>' + k[1] + '<small>(' + dUnit(k[0]) + ')</small></th>'; }).join("") + '<th>합계</th><th>전월 대비(합계)</th></tr></thead><tbody>' +
+      (orgRows.length ? orgRows.map(function(x){ var t = tot(x[1]), lv = latest ? orgTot(latest, x[0]) : null, pv = lpk ? orgTot(lpk, x[0]) : null;
+        return '<tr data-org="' + esc(x[0]) + '"><td class="tl"><b>' + esc(x[0]) + '</b></td>' + DK.map(function(k){ var v = dMain(x[1], k[0]); return '<td>' + (v ? '<a href="javascript:void 0" data-ok="' + k[0] + '" title="' + esc(dSub(x[1], k[0])) + '">' + v + '</a>' : '<span class="z">0</span>') + '</td>'; }).join("") +
+          '<td><b>' + t + '</b></td><td>' + (latest && allByM[lpk] ? dBadge(pv || 0, lv || 0, "건") : '<span class="bdg neu">-</span>') + '</td></tr>'; }).join("")
+        : '<tr><td colspan="7" class="z" style="padding:18px">저장된 결과가 없습니다.</td></tr>') + '</tbody></table>';
+    // 월별 추이 · 분기별 요약
+    function tCell(stat, pv, k, attr){ var v = dMain(stat, k); return '<td>' + (v ? '<a href="javascript:void 0" ' + attr + '="' + k + '" title="' + esc(dSub(stat, k)) + '">' + v + '</a>' : '<span class="z">0</span>') + ' ' + dBadge(pv ? dMain(pv, k) : null, v, dUnit(k)) + '</td>'; }
+    var allQ = {}; allMs.forEach(function(m){ var q = quarterOf(m.year, m.month); (allQ[q] = allQ[q] || []).push(m); });
+    function prevQ(q){ var a = /^(\d{4})-(\d)Q$/.exec(q), y = +a[1], n = +a[2] - 1; if (!n){ y--; n = 4; } return y + "-" + n + "Q"; }
+    var h = '<div class="dash">' +
+      '<div class="rec-tools dash-f">' +
       '<label>사업장<select id="dSite"><option value="">전체</option>' + sites().map(function(s){ return '<option' + (s === DB.site ? " selected" : "") + '>' + esc(s) + '</option>'; }).join("") + '</select></label>' +
       '<label>연도<select id="dY"><option value="">전체</option>' + ys.map(function(y){ return '<option' + (String(y) === String(DB.y) ? " selected" : "") + '>' + y + '</option>'; }).join("") + '</select></label>' +
       '<label>분기<select id="dQ"><option value="">전체 (1~12월)</option>' + [1, 2, 3, 4].map(function(q){ return '<option value="' + q + '"' + (String(q) === String(DB.q) ? " selected" : "") + '>' + q + '분기 (' + (q * 3 - 2) + '~' + q * 3 + '월)</option>'; }).join("") + '</select></label>' +
       '<label>사업부<select id="dOrg"><option value="">전체</option>' + orgList.map(function(o){ return '<option' + (o === DB.org ? " selected" : "") + '>' + esc(o) + '</option>'; }).join("") + '</select></label>' +
       '<span class="grow"></span><button class="btn sm" id="dXlsx">분석 자료 엑셀 (경영진 보고용)</button></div>' +
-      '<p class="hint" style="font-size:12px;margin:-4px 0 12px">자동 필터링에서 저장한 월별 결과(제외 건 빼고) 기준 · ' + esc(scopeTxt) + ' · 지각은 건수, 출퇴근 누락·미달·초과는 인원으로 셉니다. 숫자를 누르면 명단이, 이름을 누르면 그 사람의 상세 추이가 열립니다.</p>' +
-      '<div class="kpis">' + kpi("late", "지각") + kpi("missing", "출퇴근 체크 누락") + kpi("under", "의무 근로시간 미달") + kpi("over", "최대 근로시간 초과") + '</div>' +
-      '<div class="dash-grid">' + chart("late", "월별 지각") + chart("missing", "월별 출퇴근 누락") + chart("under", "월별 의무 근로시간 미달") + chart("over", "월별 최대 근로시간 초과") + '</div>' +
-      // 사업부별 통계
-      '<section class="panel"><div class="panel-head"><div><h2 style="font-size:15px">사업부별 통계</h2><div class="desc">' + esc(scopeTxt) + '</div></div></div>' +
-      (hasOrgData ? '<div class="scrollx"><table class="tbl" style="min-width:640px"><thead><tr><th>사업부</th>' + DK.map(function(k){ return '<th>' + k[1] + '</th>'; }).join("") + '<th>대상 인원</th></tr></thead><tbody>' +
-        orgRows.map(function(x){ var ppl = {}; DK.forEach(function(k){ Object.keys(x[1][k[0]].p).forEach(function(n){ ppl[n] = 1; }); }); return '<tr data-org="' + esc(x[0]) + '"><td><b>' + esc(x[0]) + '</b></td>' + DK.map(function(k){ return cell(x[1], k[0], "data-ok") + '</td>'; }).join("") + '<td class="n">' + Object.keys(ppl).length + '명</td></tr>'; }).join("") +
-        '</tbody></table></div>' : '<p class="hint">재직자 현황에 인원 현황을 올리면 사업부가 맞춰져 사업부별로 나눠 볼 수 있습니다.</p>') + '</section>' +
-      // 월별 추이
-      '<section class="panel"><div class="panel-head"><div><h2 style="font-size:15px">월별 추이</h2><div class="desc">숫자를 누르면 그 달·그 항목의 명단이 열립니다. ▲▼는 직전 달 대비입니다.</div></div></div><div class="scrollx"><table class="tbl" style="min-width:640px"><thead><tr><th>연월</th>' + DK.map(function(k){ return '<th>' + k[1] + '</th>'; }).join("") + '</tr></thead><tbody>' +
-      (mKeys.length ? mKeys.map(function(x, i){ var pv = i ? mStat[mKeys[i - 1]] : null; return '<tr data-ym="' + x + '"><td>' + x + '</td>' + DK.map(function(k){ return cell(mStat[x], k[0], "data-mk") + dDelta(dMain(mStat[x], k[0]), pv ? dMain(pv, k[0]) : null) + '</td>'; }).join("") + '</tr>'; }).join("") : '<tr><td colspan="5" class="hint">저장된 결과가 없습니다.</td></tr>') + '</tbody></table></div></section>' +
-      // 분기별 요약
-      '<section class="panel"><div class="panel-head"><div><h2 style="font-size:15px">분기별 요약</h2><div class="desc">분기 합계와 직전 분기 대비 증감 (한 달이라도 저장된 분기만). 숫자를 누르면 사업부별 명단이 열립니다.</div></div></div><div class="scrollx"><table class="tbl" style="min-width:640px"><thead><tr><th>분기</th><th>저장된 달</th>' + DK.map(function(k){ return '<th>' + k[1] + '</th>'; }).join("") + '</tr></thead><tbody>' +
-      (qKeys.length ? qKeys.map(function(q, i){ var pv = i ? qStat[qKeys[i - 1]] : null, ms = {}; byQ[q].forEach(function(m){ ms[m.month] = 1; }); return '<tr data-q="' + q + '"><td>' + qLabel(q) + '</td><td>' + Object.keys(ms).sort(function(a, b){ return a - b; }).join("·") + '월</td>' + DK.map(function(k){ return cell(qStat[q], k[0], "data-qk") + dDelta(dMain(qStat[q], k[0]), pv ? dMain(pv, k[0]) : null) + '</td>'; }).join("") + '</tr>'; }).join("") : '<tr><td colspan="6" class="hint">저장된 결과가 없습니다.</td></tr>') + '</tbody></table></div></section>' +
+      '<p class="hint" style="font-size:12px;margin:-4px 0 12px">「저장 이력」에서 그 달의 <b>최종</b>으로 지정한 버전(없으면 가장 최근 저장본) 기준 · 제외 건은 빼고 셉니다 · ' + esc(scopeTxt) + ' · 지각은 건수, 출퇴근 누락·미달·초과는 인원입니다.</p>' +
+      '<div class="kcs">' + card("late", "지각") + card("missing", "출퇴근 누락") + card("under", "의무근로시간 미달") + card("over", "최대근로시간 초과") + '</div>' +
+      '<section class="panel"><div class="panel-head"><div><h2 style="font-size:15px">사업부별 통계</h2><div class="desc">' + esc(scopeTxt) + ' 기간 누적' + (latest ? ' · 전월 대비(맨 오른쪽 열)는 ' + ymL(latest) + ' vs ' + ymL(lpk) + ' 합계 기준' + (allByM[lpk] ? '' : ' (' + ymL(lpk) + ' 저장 결과 없음)') : '') + ' · 숫자를 누르면 명단이 열립니다.</div></div></div>' +
+      (hasOrgData || !orgRows.length ? '<div class="scrollx">' + orgTbl + '</div>' : '<p class="hint">재직자 현황에 인원 현황을 올리거나 자동 필터링에서 인원 현황을 올리면 사업부별로 나눠 볼 수 있습니다.</p><div class="scrollx">' + orgTbl + '</div>') + '</section>' +
+      '<section class="panel"><div class="panel-head"><div><h2 style="font-size:15px">월별 추이</h2><div class="desc">' + esc(scopeTxt) + ' · 숫자 옆 배지는 직전 달 대비 증감(초록 = 감소·개선, 빨강 = 증가·악화)입니다. 숫자를 누르면 그 달·그 항목의 명단이 열립니다.</div></div></div><div class="scrollx"><table class="dt"><thead><tr><th>월</th>' + DK.map(function(k){ return '<th>' + k[1] + '<small>(' + dUnit(k[0]) + ')</small></th>'; }).join("") + '</tr></thead><tbody>' +
+      (mKeys.length ? mKeys.map(function(x){ return '<tr data-ym="' + x + '"><td class="tl">' + ymL(x) + (fin(x) ? '' : ' <span class="z">(미확정)</span>') + '</td>' + DK.map(function(k){ return tCell(mStat[x], allStat[prevYm(x)], k[0], "data-mk"); }).join("") + '</tr>'; }).join("") : '<tr><td colspan="5" class="z" style="padding:18px">저장된 결과가 없습니다.</td></tr>') + '</tbody></table></div></section>' +
+      '<section class="panel"><div class="panel-head"><div><h2 style="font-size:15px">분기별 요약</h2><div class="desc">분기 합계와 직전 분기 대비 증감 (한 달이라도 저장된 분기만 집계) · 숫자를 누르면 그 분기·그 항목의 명단을 사업부별로 볼 수 있습니다.</div></div></div><div class="scrollx"><table class="dt"><thead><tr><th>분기</th><th>저장된 달</th>' + DK.map(function(k){ return '<th>' + k[1] + '<small>(' + dUnit(k[0]) + ')</small></th>'; }).join("") + '</tr></thead><tbody>' +
+      (qKeys.length ? qKeys.map(function(q){ var pq = prevQ(q), pv = allQ[pq] ? dStat(dItems(allQ[pq], orgOf, DB.org)) : null, ms = {}; byQ[q].forEach(function(m){ ms[m.month] = 1; });
+        return '<tr data-q="' + q + '"><td class="tl">' + qLabel(q) + '</td><td>' + Object.keys(ms).sort(function(a, b){ return a - b; }).join("·") + '월</td>' + DK.map(function(k){ return tCell(qStat[q], pv, k[0], "data-qk"); }).join("") + '</tr>'; }).join("") : '<tr><td colspan="6" class="z" style="padding:18px">저장된 결과가 없습니다.</td></tr>') + '</tbody></table></div></section>' +
       // 대상자별 누적 현황
       '<section class="panel"><div class="panel-head"><div><h2 style="font-size:15px">대상자별 누적 현황</h2><div class="desc">' + esc(scopeTxt) + ' · 이름을 누르면 월별 개선 추이와 상세 내역이 열립니다. 왼쪽 칸을 체크해 원하는 사람만 엑셀·PDF로 내려받을 수 있습니다.</div></div></div>' +
       '<div class="rec-tools dash-f"><label>사업부<select id="pOrg"><option value="">전체</option>' + orgList.map(function(o){ return '<option' + (o === DB.pOrg ? " selected" : "") + '>' + esc(o) + '</option>'; }).join("") + '</select></label>' +
@@ -4936,15 +5068,15 @@
       '<label>이름 검색<input id="pQ" value="' + esc(DB.pQ) + '" placeholder="이름"></label>' +
       '<label>정렬<select id="pSort">' + [["sum", "합계 많은순"], ["late", "지각 많은순"], ["missing", "출퇴근 누락 많은순"], ["under", "의무근로시간 미달 많은순"], ["over", "최대근로시간 초과 많은순"], ["name", "이름순"]].map(function(o){ return '<option value="' + o[0] + '"' + (o[0] === DB.pSort ? " selected" : "") + '>' + o[1] + '</option>'; }).join("") + '</select></label>' +
       '<span class="grow"></span><span class="hint" id="pSelN" style="font-size:12px"></span><button class="btn sm" id="pXlsx">선택 엑셀</button><button class="btn sm" id="pPdf">선택 PDF</button><button class="btn sm ghost" id="pCopy">결과 복사</button></div>' +
-      '<div class="tbl-box" style="max-height:560px"><table class="rec compact" id="pTbl"></table></div></section>';
-    // 분기별 조치 현황(조치 대상 목록 기준) — 연도를 골랐을 때
+      '<div class="tbl-box" style="max-height:560px"><table class="dt" id="pTbl"></table></div></section>';
     if (DB.y){
       var recs = (S.recs["att.violations"] || []);
-      h += '<section class="panel"><div class="panel-head"><div><h2 style="font-size:15px">분기별 조치 현황</h2><div class="desc">조치 대상 목록에서 「포함」인 인원 · 적용 단계 기준</div></div></div><div class="scrollx"><table class="tbl" style="min-width:560px"><thead><tr><th>분기</th><th>대상</th><th>안내</th><th>계획서 제출</th><th>면담</th><th>경고</th><th>정정 완료</th><th>메일 발송</th></tr></thead><tbody>' +
+      h += '<section class="panel"><div class="panel-head"><div><h2 style="font-size:15px">분기별 조치 현황</h2><div class="desc">조치 대상 목록에서 「포함」인 인원 · 적용 단계 기준</div></div></div><div class="scrollx"><table class="dt"><thead><tr><th>분기</th><th>대상</th><th>안내</th><th>계획서 제출</th><th>면담</th><th>경고</th><th>정정 완료</th><th>메일 발송</th></tr></thead><tbody>' +
         [1, 2, 3, 4].map(function(n){ var q = DB.y + "-" + n + "Q", l = recs.filter(function(x){ return x.data.quarter === q && !x.data.exclude; }), cnt = [0, 0, 0, 0, 0, 0, 0]; l.forEach(function(x){ cnt[appliedStep(x.data)]++; });
           var sent = ATT.mails.filter(function(m){ return m.quarter === q && (m.status === "발송" || m.status === "회신"); }).length;
-          return '<tr><td><b>' + n + '분기</b></td><td class="n">' + l.length + '</td>' + [1, 2, 3, 4].map(function(i){ return '<td class="n">' + cnt[i] + '</td>'; }).join("") + '<td class="n">' + l.filter(function(x){ return x.data.status === "정정 완료(제외)"; }).length + '</td><td class="n">' + sent + '</td></tr>'; }).join("") + '</tbody></table></div></section>';
+          return '<tr><td class="tl"><b>' + n + '분기</b></td><td>' + l.length + '</td>' + [1, 2, 3, 4].map(function(i){ return '<td>' + cnt[i] + '</td>'; }).join("") + '<td>' + l.filter(function(x){ return x.data.status === "정정 완료(제외)"; }).length + '</td><td>' + sent + '</td></tr>'; }).join("") + '</tbody></table></div></section>';
     }
+    h += '</div>';
     host.innerHTML = h;
     function re(){ vDash(c); }
     $("#dSite").onchange = function(e){ DB.site = e.target.value; re(); };
@@ -4953,7 +5085,7 @@
     $("#dOrg").onchange = function(e){ DB.org = e.target.value; re(); };
     $("#dXlsx").onclick = function(){ dashXlsx(months, orgOf, mKeys, mStat, qKeys, qStat, orgRows, per, scopeTxt); };
     function its(list, org, k){ return dItems(list, orgOf, org || DB.org).filter(function(it){ return it.kind === k; }); }
-    $all("[data-dm]", host).forEach(function(el){ el.onclick = function(){ var a = el.dataset.dm.split("|"); dRoster(a[0] + " " + kName(a[1]), its(byM[a[0]], "", a[1])); }; });
+    $all("[data-kc]", host).forEach(function(el){ el.onclick = function(){ dDrill(el.dataset.kc, allMs, orgOf); }; });
     $all("[data-mk]", host).forEach(function(a){ a.onclick = function(){ var ym = a.closest("tr").dataset.ym; dRoster(ym + " " + kName(a.dataset.mk), its(byM[ym], "", a.dataset.mk)); }; });
     $all("[data-qk]", host).forEach(function(a){ a.onclick = function(){ var q = a.closest("tr").dataset.q; dRoster(qLabel(q) + " " + kName(a.dataset.qk), its(byQ[q], "", a.dataset.qk)); }; });
     $all("[data-ok]", host).forEach(function(a){ a.onclick = function(){ var o = a.closest("tr").dataset.org; dRoster(o + " · " + kName(a.dataset.ok) + " (" + scopeTxt + ")", its(months, o, a.dataset.ok)); }; });
@@ -4982,6 +5114,43 @@
     drawP();
   }
   function kName(k){ return (DK.filter(function(x){ return x[0] === k; })[0] || [0, k])[1]; }
+  // v39: 증감 배지 (낮을수록 좋은 지표: 감소 = 초록, 증가 = 빨강)
+  function dBadge(pv, v, u){ if (pv == null || v == null) return '<span class="bdg neu">-</span>'; var d = v - pv, pct = pv === 0 ? (d > 0 ? "신규" : "") : (d > 0 ? "+" : "") + Math.round(d / pv * 100) + "%";
+    return '<span class="bdg ' + (d < 0 ? "ok" : d > 0 ? "crit" : "neu") + '">' + (d > 0 ? "+" : "") + d + (u || "건") + (pct ? " (" + pct + ")" : "") + '</span>'; }
+  function prevYm(k){ var y = +k.slice(0, 4), mo = +k.slice(5) - 1; if (!mo){ y--; mo = 12; } return y + "-" + pad(mo); }
+  var DCOL = { late: "#2a78d6", missing: "#eb6834", under: "#1baf7a", over: "#eda100" }, DG = "month";
+  function hmMin(v){ if (v == null || v === "") return 0; if (typeof v === "number") return v; var a = /(-?\d+):(\d{2})/.exec(String(v)); return a ? (+a[1]) * 60 + (+a[2]) : 0; }
+  function barsHtml(items, k, unit, noDelta, attr){
+    if (!items.length || items.every(function(x){ return !x.v; })) return '<p class="hint">표시할 데이터가 없습니다.</p>';
+    var mx = Math.max.apply(null, [1].concat(items.map(function(x){ return x.v || 0; })));
+    return '<div class="bch">' + items.map(function(x, i){ return '<div class="bc"' + (attr ? ' ' + attr + '="' + i + '" style="cursor:pointer"' : '') + ' title="' + esc(x.l) + ': ' + (x.v || 0) + unit + (attr ? " · 누르면 명단" : "") + '"><span class="bv">' + (x.v || 0).toLocaleString() + '</span><i style="height:' + Math.max(2, Math.round((x.v || 0) / mx * 100)) + '%;background:' + DCOL[k] + '"></i><span class="bl">' + esc(x.l) + '</span></div>'; }).join("") + '</div>' +
+      (noDelta ? '' : '<div class="bdr">' + items.map(function(x, i){ return i ? '<span>' + esc(x.l) + ' ' + dBadge(items[i - 1].v, x.v, unit) + '</span>' : ''; }).join("") + '</div>'); }
+  function dDrill(k, allMs, orgOf){
+    var siteTxt = (DB.site || "전체 사업장") + (DB.org ? " · " + DB.org : "");
+    function draw(m){
+      var g = {}, ord = [];
+      allMs.forEach(function(x){ var key = DG === "year" ? String(x.year) : DG === "quarter" ? quarterOf(x.year, x.month) : ymKey(x); if (!g[key]){ g[key] = []; ord.push(key); } g[key].push(x); });
+      ord.sort();
+      var items = ord.map(function(key){ var its = dItems(g[key], orgOf, DB.org).filter(function(it){ return it.kind === k; }), st = dStat(its);
+        return { key: key, l: DG === "year" ? key + "년" : DG === "quarter" ? key.slice(2, 4) + "년 " + key.slice(5, 6) + "Q" : key.slice(2).replace("-", "."), v: dMain(st, k), its: its }; });
+      var all = []; items.forEach(function(x){ all = all.concat(x.its); });
+      var h = '<div style="display:flex;justify-content:space-between;gap:10px;border-bottom:1px solid var(--line);padding-bottom:12px;margin-bottom:14px"><div><h3 style="margin:0">' + kName(k) + ' 상세 분석</h3><div class="hint" style="font-size:12.5px">' + esc(siteTxt) + ' · 저장된 모든 기간 기준 (월별 대표 버전 — 최종, 없으면 최근 저장본)</div></div><button class="btn sm ghost" id="ddX">닫기 ✕</button></div>' +
+        '<div class="gtabs">' + [["year", "연도별"], ["quarter", "분기별"], ["month", "월별"]].map(function(t){ return '<button class="' + (DG === t[0] ? "on" : "") + '" data-dg="' + t[0] + '">' + t[1] + '</button>'; }).join("") + '</div>' +
+        '<div class="dsec">' + ({ year: "연도별", quarter: "분기별", month: "월별" })[DG] + ' ' + kName(k) + ' ' + (k === "late" ? "건수" : "인원") + '</div><p class="hint" style="margin:0 0 10px">막대 아래 배지는 바로 앞 기간 대비 증감입니다 (초록 = 감소·개선, 빨강 = 증가·악화). 막대를 누르면 그 기간의 명단이 열립니다.</p>' +
+        barsHtml(items, k, dUnit(k), false, "data-bi");
+      if (k === "late" || k === "under"){
+        var B = k === "late" ? [["10분 미만", 0, 10], ["10~30분", 10, 30], ["30분~1시간", 30, 60], ["1시간 이상", 60, 1e9]] : [["1시간 미만", 0, 60], ["1~3시간", 60, 180], ["3~5시간", 180, 300], ["5시간 이상", 300, 1e9]];
+        var vals = all.map(function(it){ return k === "late" ? hmMin(it.r.late) : Math.round((+it.r.short_h || 0) * 60); }).filter(function(v){ return v > 0; });
+        h += '<div class="dsec">' + (k === "late" ? "지각 시간대별 분포 (지각한 시간 길이 기준)" : "구간별 미달 현황 (미달 시간 기준)") + '</div><p class="hint" style="margin:0 0 10px">위 그래프의 모든 저장 기간(월별 대표 버전)을 합산한 분포입니다.</p>' +
+          barsHtml(B.map(function(b){ return { l: b[0], v: vals.filter(function(v){ return v >= b[1] && v < b[2]; }).length }; }), k, "건", true);
+      }
+      m.innerHTML = h;
+      $("#ddX", m).onclick = closeModal;
+      $all("[data-dg]", m).forEach(function(b){ b.onclick = function(){ DG = b.dataset.dg; draw(m); }; });
+      $all("[data-bi]", m).forEach(function(b){ b.onclick = function(){ var x = items[+b.dataset.bi]; dRoster(x.l + " " + kName(k), x.its); }; });
+    }
+    draw(showModal("", "wide"));
+  }
   function dPersons(items){ var g = {};
     items.forEach(function(it){ var r = it.r, x = g[r.name] = g[r.name] || { name: r.name, org: it.org, dept: r.dept || "", late: 0, missing: 0, under: 0, under_h: 0, over: 0, over_h: 0, sum: 0, ym: {} };
       if (!x.dept && r.dept) x.dept = r.dept; if (x.org === NO_ORG && it.org !== NO_ORG) x.org = it.org;
