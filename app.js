@@ -5121,6 +5121,20 @@
   function ymKey(m){ return m.year + "-" + pad(m.month); }
   function dDelta(v, pv){ if (pv == null) return ""; var d = v - pv; return d === 0 ? '<span class="dlt">–</span>' : '<span class="dlt ' + (d > 0 ? "up" : "dn") + '">' + (d > 0 ? "▲" : "▼") + Math.abs(d) + '</span>'; }
 
+  // 야간·휴(무)일 근로: 자동 필터링 결과와 함께 저장된 params.nh 를 사람별로 합침 (위반 집계와 별개)
+  function dNh(months, orgOf, orgF){ var g = {}, has = false;
+    (months || []).forEach(function(m){ var nh = m.params && m.params.nh; if (!nh) return; has = true;
+      (nh.people || []).forEach(function(q){ var o = orgOf(q); if (orgF && o !== orgF) return;
+        var x = g[q.name] || (g[q.name] = { name: q.name, org: o, dept: q.dept || "", pos: q.pos || "", night_h: 0, night_days: 0, hol_h: 0, hol_days: 0, ym: {} });
+        x.night_h = r2(x.night_h + (+q.night_h || 0)); x.night_days += +q.night_days || 0; x.hol_h = r2(x.hol_h + (+q.hol_h || 0)); x.hol_days += +q.hol_days || 0;
+        if ((+q.night_h || 0) > 0 || (+q.hol_h || 0) > 0) x.ym[ymKey(m)] = 1; }); });
+    var people = Object.keys(g).map(function(k){ var x = g[k]; x.yms = Object.keys(x.ym).sort().map(function(z){ return z.slice(2).replace("-", "."); }); return x; });
+    return { has: has, people: people, night: nhStat({ people: people }, "night"), hol: nhStat({ people: people }, "hol") }; }
+  function nhRoster(title, st, kind){ var hk = kind + "_h", dk = kind + "_days", l = st.people.slice().sort(function(a, b){ return b[hk] - a[hk] || a.name.localeCompare(b.name); });
+    var m = showModal('<div style="display:flex;justify-content:space-between;gap:10px"><h3>' + esc(title) + ' <span class="hint" style="font-size:13px;font-weight:400">' + st.n + '명 · 총 ' + hhm(st.tot) + ' · 평균 ' + hhm(st.avg) + '</span></h3><button class="btn sm ghost" id="rx">닫기 ✕</button></div>' +
+      (l.length ? '<div class="tbl-box" style="max-height:none"><table class="rec compact res-t"><thead><tr><th>이름</th><th>사업부</th><th>부서</th><th>직책</th><th>' + (kind === "night" ? "야간" : "휴(무)일") + ' 근로일수</th><th>' + (kind === "night" ? "야간" : "휴(무)일") + ' 근로시간</th><th>해당 월</th></tr></thead><tbody>' +
+        l.map(function(x){ return '<tr><td><b>' + esc(x.name) + '</b></td><td>' + esc(x.org || "") + '</td><td>' + esc(x.dept || "") + '</td><td>' + esc(x.pos || "") + '</td><td>' + (x[dk] || 0) + '</td><td class="hl">' + hhm(x[hk]) + '</td><td>' + esc((x.yms || []).join(", ")) + '</td></tr>'; }).join("") + '</tbody></table></div>' : '<p class="hint">해당 명단이 없습니다.</p>'), "wide");
+    $("#rx", m).onclick = closeModal; }
   function vDash(c){
     if (!DB.init){ DB.init = 1; var lm = ATT.months.slice().sort(function(a, b){ return a.year - b.year || a.month - b.month; }).pop(); if (lm){ DB.y = String(lm.year); DB.q = String(Math.floor((lm.month - 1) / 3) + 1); } }
     var host = $("#vb"), years = {}; ATT.months.forEach(function(m){ years[m.year] = 1; });
@@ -5171,6 +5185,29 @@
     function tCell(stat, pv, k, attr){ var v = dMain(stat, k); return '<td>' + (v ? '<a href="javascript:void 0" ' + attr + '="' + k + '" title="' + esc(dSub(stat, k)) + '">' + v + '</a>' : '<span class="z">0</span>') + ' ' + dBadge(pv ? dMain(pv, k) : null, v, dUnit(k)) + '</td>'; }
     var allQ = {}; allMs.forEach(function(m){ var q = quarterOf(m.year, m.month); (allQ[q] = allQ[q] || []).push(m); });
     function prevQ(q){ var a = /^(\d{4})-(\d)Q$/.exec(q), y = +a[1], n = +a[2] - 1; if (!n){ y--; n = 4; } return y + "-" + n + "Q"; }
+    // ---- 야간·휴(무)일 근로 (참고) ----
+    var nhM = {}; spanKeys.concat(mKeys).forEach(function(k){ if (!nhM[k] && byM[k]) nhM[k] = dNh(byM[k], orgOf, DB.org); });
+    function nhAt(k){ return byM[k] ? nhM[k] : allByM[k] ? dNh(allByM[k], orgOf, DB.org) : null; }
+    var nhAll = dNh(months, orgOf, DB.org), nhLatest = (function(){ var l = mKeys.filter(function(k){ return nhM[k] && nhM[k].has; }); return l.length ? l[l.length - 1] : null; })();
+    function nhCard(kind, label){ var cur = nhLatest ? nhM[nhLatest][kind] : null, pO = nhLatest ? nhAt(prevYm(nhLatest)) : null, pv = pO && pO.has ? pO[kind].n : null;
+      var vals = spanKeys.map(function(x){ return nhM[x] && nhM[x].has ? nhM[x][kind].n : null; }), mx = Math.max.apply(null, [1].concat(vals.map(function(x){ return x || 0; })));
+      return '<div class="kc" data-nhk="' + kind + '" title="누르면 ' + (nhLatest ? ymL(nhLatest) : "") + ' 명단이 열립니다"><div class="kc-l">' + label + '</div>' +
+        '<div class="kc-v"><b>' + (cur ? cur.n : "-") + '</b>' + (cur ? '<span class="kc-u">명 · ' + ymL(nhLatest) + ' 기준</span>' + dBadge(pv, cur.n, "명") : '<span class="kc-u">데이터 없음</span>') + '</div>' +
+        '<div class="kc-s">' + (cur ? "총 " + hhm(cur.tot) + " · 평균 " + hhm(cur.avg) + " (1인당)" : "&nbsp;") + '</div>' +
+        '<div class="spark">' + spanKeys.map(function(x, i){ var y = vals[i]; return '<i class="' + (x === nhLatest ? "on" : "") + '" style="height:' + (y == null ? 3 : Math.max(6, Math.round(y / mx * 100))) + '%" title="' + ymL(x) + ': ' + (y == null ? "데이터 없음" : y + "명") + '"></i>'; }).join("") + '</div>' +
+        '<div class="kc-h">명단 보기 →</div></div>'; }
+    function nhCells(st, key){ return ["night", "hol"].map(function(kind){ var x = st[kind]; return '<td>' + (x.n ? '<a href="javascript:void 0" data-nh="' + esc(key) + '|' + kind + '">' + x.n + '</a>' : '<span class="z">0</span>') + '</td><td>' + (x.n ? hhm(x.tot) : '<span class="z">-</span>') + '</td><td>' + (x.n ? hhm(x.avg) : '<span class="z">-</span>') + '</td>'; }).join(""); }
+    var nhHead = '<tr><th rowspan="2">KEY</th><th colspan="3">야간 근로</th><th colspan="3">휴(무)일 근로</th></tr><tr><th>인원<small>(명)</small></th><th>총 시간</th><th>평균<small>(1인)</small></th><th>인원<small>(명)</small></th><th>총 시간</th><th>평균<small>(1인)</small></th></tr>';
+    var nhOrgs = {}; nhAll.people.forEach(function(q){ (nhOrgs[q.org] = nhOrgs[q.org] || []).push(q); });
+    function nhSub(list){ return { has: true, people: list, night: nhStat({ people: list }, "night"), hol: nhStat({ people: list }, "hol") }; }
+    var nhSec = '<section class="panel"><div class="panel-head"><div><h2 style="font-size:15px">야간·휴(무)일 근로 <span class="hint" style="font-weight:400;font-size:12px">참고 · 위반 집계와 별개</span></h2><div class="desc">' + esc(scopeTxt) + ' · 자동 필터링 결과와 함께 저장된 집계입니다(야간 = 22:00~06:00, 휴(무)일 = 근로일이 아닌 날의 근로). 평균은 해당 인원 1인당 시간이며, 숫자를 누르면 명단이 열립니다.</div></div></div>' +
+      (nhAll.has ? '<div class="kcs kcs2">' + nhCard("night", "야간 근로") + nhCard("hol", "휴(무)일 근로") + '</div>' +
+        '<div class="dsec">월별</div><div class="scrollx"><table class="dt"><thead>' + nhHead.replace("KEY", "월") + '</thead><tbody>' +
+        mKeys.map(function(x){ var st = nhM[x]; return '<tr><td class="tl">' + ymL(x) + '</td>' + (st && st.has ? nhCells(st, "m:" + x) : '<td colspan="6" class="z">집계 없음 (야간·휴일 집계 전에 저장된 결과 — 출퇴근 현황을 올려 다시 저장하면 표시)</td>') + '</tr>'; }).join("") +
+        '<tr class="sum"><td class="tl"><b>기간 누적</b></td>' + nhCells(nhAll, "all") + '</tr></tbody></table></div>' +
+        '<div class="dsec">사업부별 (기간 누적)</div><div class="scrollx"><table class="dt"><thead>' + nhHead.replace("KEY", "사업부") + '</thead><tbody>' +
+        (Object.keys(nhOrgs).length ? Object.keys(nhOrgs).sort(function(a, b){ return a === NO_ORG ? 1 : b === NO_ORG ? -1 : a.localeCompare(b); }).map(function(o){ return '<tr><td class="tl"><b>' + esc(o) + '</b></td>' + nhCells(nhSub(nhOrgs[o]), "o:" + o) + '</tr>'; }).join("") : '<tr><td colspan="7" class="z" style="padding:14px">해당하는 사람이 없습니다.</td></tr>') + '</tbody></table></div>'
+        : '<p class="hint">야간·휴(무)일 집계가 들어 있는 저장 결과가 없습니다. 자동 필터링에서 출퇴근 현황을 올려 결과를 다시 저장하면 여기에 표시됩니다.</p>') + '</section>';
     var h = '<div class="dash">' +
       '<div class="rec-tools dash-f">' +
       '<label>사업장<select id="dSite"><option value="">전체</option>' + sites().map(function(s){ return '<option' + (s === DB.site ? " selected" : "") + '>' + esc(s) + '</option>'; }).join("") + '</select></label>' +
@@ -5187,6 +5224,7 @@
       '<section class="panel"><div class="panel-head"><div><h2 style="font-size:15px">분기별 요약</h2><div class="desc">분기 합계와 직전 분기 대비 증감 (한 달이라도 저장된 분기만 집계) · 숫자를 누르면 그 분기·그 항목의 명단을 사업부별로 볼 수 있습니다.</div></div></div><div class="scrollx"><table class="dt"><thead><tr><th>분기</th><th>저장된 달</th>' + DK.map(function(k){ return '<th>' + k[1] + '<small>(' + dUnit(k[0]) + ')</small></th>'; }).join("") + '</tr></thead><tbody>' +
       (qKeys.length ? qKeys.map(function(q){ var pq = prevQ(q), pv = allQ[pq] ? dStat(dItems(allQ[pq], orgOf, DB.org)) : null, ms = {}; byQ[q].forEach(function(m){ ms[m.month] = 1; });
         return '<tr data-q="' + q + '"><td class="tl">' + qLabel(q) + '</td><td>' + Object.keys(ms).sort(function(a, b){ return a - b; }).join("·") + '월</td>' + DK.map(function(k){ return tCell(qStat[q], pv, k[0], "data-qk"); }).join("") + '</tr>'; }).join("") : '<tr><td colspan="6" class="z" style="padding:18px">저장된 결과가 없습니다.</td></tr>') + '</tbody></table></div></section>' +
+      nhSec +
       // 대상자별 누적 현황
       '<section class="panel"><div class="panel-head"><div><h2 style="font-size:15px">대상자별 누적 현황</h2><div class="desc">' + esc(scopeTxt) + ' · 이름을 누르면 월별 개선 추이와 상세 내역이 열립니다. 왼쪽 칸을 체크해 원하는 사람만 엑셀·PDF로 내려받을 수 있습니다.</div></div></div>' +
       '<div class="rec-tools dash-f"><label>사업부<select id="pOrg"><option value="">전체</option>' + orgList.map(function(o){ return '<option' + (o === DB.pOrg ? " selected" : "") + '>' + esc(o) + '</option>'; }).join("") + '</select></label>' +
@@ -5212,6 +5250,10 @@
     $("#dXlsx").onclick = function(){ dashXlsx(months, orgOf, mKeys, mStat, qKeys, qStat, orgRows, per, scopeTxt); };
     function its(list, org, k){ return dItems(list, orgOf, org || DB.org).filter(function(it){ return it.kind === k; }); }
     $all("[data-kc]", host).forEach(function(el){ el.onclick = function(){ dDrill(el.dataset.kc, allMs, orgOf); }; });
+    $all("[data-nhk]", host).forEach(function(el){ el.onclick = function(){ if (!nhLatest) return; var kind = el.dataset.nhk; nhRoster(ymL(nhLatest) + " " + (kind === "night" ? "야간" : "휴(무)일") + " 근로", nhM[nhLatest][kind], kind); }; });
+    $all("[data-nh]", host).forEach(function(a){ a.onclick = function(){ var v = a.dataset.nh, i = v.lastIndexOf("|"), key = v.slice(0, i), kind = v.slice(i + 1), lab = kind === "night" ? "야간" : "휴(무)일", st, t;
+      if (key === "all"){ st = nhAll; t = scopeTxt + " " + lab + " 근로 (기간 누적)"; } else if (key.slice(0, 2) === "m:"){ st = nhM[key.slice(2)]; t = ymL(key.slice(2)) + " " + lab + " 근로"; } else { st = nhSub(nhOrgs[key.slice(2)]); t = key.slice(2) + " · " + lab + " 근로 (" + scopeTxt + ")"; }
+      if (st) nhRoster(t, st[kind], kind); }; });
     $all("[data-mk]", host).forEach(function(a){ a.onclick = function(){ var ym = a.closest("tr").dataset.ym; dRoster(ym + " " + kName(a.dataset.mk), its(byM[ym], "", a.dataset.mk)); }; });
     $all("[data-qk]", host).forEach(function(a){ a.onclick = function(){ var q = a.closest("tr").dataset.q; dRoster(qLabel(q) + " " + kName(a.dataset.qk), its(byQ[q], "", a.dataset.qk)); }; });
     $all("[data-ok]", host).forEach(function(a){ a.onclick = function(){ var o = a.closest("tr").dataset.org; dRoster(o + " · " + kName(a.dataset.ok) + " (" + scopeTxt + ")", its(months, o, a.dataset.ok)); }; });
@@ -5367,6 +5409,9 @@
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["분기"].concat(hd)].concat(qKeys.map(function(q){ return [qLabel(q)].concat(vals(qStat[q])); }))), "분기별 요약");
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["사업부"].concat(hd)].concat(orgRows.map(function(x){ return [x[0]].concat(vals(x[1])); }))), "사업부별 통계");
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["이름", "사업부", "부서", "지각(건)", "출퇴근 누락(일)", "미달(회)", "미달 합계", "초과(회)", "초과 합계", "합계(건)", "해당 월"]].concat(per.sort(function(a, b){ return b.sum - a.sum; }).map(function(x){ return [x.name, x.org, x.dept, x.late, x.missing, x.under, hhm(x.under_h), x.over, hhm(x.over_h), x.sum, x.yms.join(", ")]; }))), "대상자별 누적");
+    var nA = dNh(months, orgOf, DB.org);
+    if (nA.has) XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["조회 범위", scopeTxt], ["야간 근로", nA.night.n + "명", "총 " + hhm(nA.night.tot), "평균 " + hhm(nA.night.avg)], ["휴(무)일 근로", nA.hol.n + "명", "총 " + hhm(nA.hol.tot), "평균 " + hhm(nA.hol.avg)], [],
+      ["이름", "사업부", "부서", "직책", "야간 근로일수", "야간 근로시간", "휴(무)일 근로일수", "휴(무)일 근로시간", "해당 월"]].concat(nA.people.sort(function(a, b){ return a.name.localeCompare(b.name); }).map(function(x){ return [x.name, x.org, x.dept, x.pos, x.night_days, hhm(x.night_h), x.hol_days, hhm(x.hol_h), x.yms.join(", ")]; }))), "야간·휴일 근로");
     XLSX.writeFile(wb, "근태 분석 자료_" + scopeTxt.replace(/[\\\/:*?"<>|]/g, "") + ".xlsx"); logp("att.violations", "export", "대시보드 분석 자료");
   }
 
