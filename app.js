@@ -1925,7 +1925,8 @@
   function hm(h){ var t = Math.round((+h || 0) * 60), s = t < 0 ? "-" : ""; t = Math.abs(t); return s + Math.floor(t / 60) + "시간 " + (t % 60) + "분"; }
   function exEnd(d){ if (d.end || d.list !== "exception") return d.end || ""; var s = [d.content, d.tags].join(" "), m = /(\d{4})[.\-\/]\s?(\d{1,2})[.\-\/]\s?(\d{1,2})\.?\s*[~∼～\-–]\s*(?:(\d{4})[.\-\/]\s?)?(\d{1,2})[.\-\/]\s?(\d{1,2})/.exec(s);
     if (!m) return ""; var y = m[4] || m[1], e = y + "-" + pad(+m[5]) + "-" + pad(+m[6]); if (!m[4] && e < m[1] + "-" + pad(+m[2]) + "-" + pad(+m[3])) e = (+y + 1) + e.slice(4); return e; }
-  function wtStatus(d){ var t = todayStr(), en = exEnd(d); if (d.prior) return "입사 전"; if (d.ended) return "종료"; if (en && en < t) return "종료"; if (d.start && d.start > t) return "예정"; return "적용 중"; }
+  function rtTag(d){ return d && d.retired && d.retired.at ? ' <span class="badge neutral" title="인원 현황 퇴직일(' + esc(d.retired.at) + ') 기준으로 적용 종료일을 자동 입력' + (d.retired.end_orig ? " · 원래 종료일 " + esc(d.retired.end_orig) : "") + '">퇴직 ' + esc(d.retired.at) + '</span>' : ""; }
+  function wtStatus(d){ var t = todayStr(), en = exEnd(d); if (d.prior) return "입사 전"; if (d.ended) return "종료"; if (d.retired && d.retired.at && d.start && d.start > d.retired.at) return "종료"; if (en && en < t) return "종료"; if (d.start && d.start > t) return "예정"; return "적용 중"; }
   function linkify(s){ if (!s) return ""; s = String(s); return /^https?:\/\//.test(s) ? '<a href="' + esc(s) + '" target="_blank" rel="noopener">문서 열기 ↗</a>' : esc(s); }
   async function loadRecs(cat, menu){
     var key = cat + "." + menu;
@@ -2333,13 +2334,13 @@
   function pStatus(d){ var s = wtStatus(d); return s === "적용 중" ? "진행 중" : s; }
   // 기준일(휴가·휴직 목록): 그 날짜 기준으로 진행 중·예정·종료를 다시 계산(저장값은 바꾸지 않음)
   var genRef = "";
-  function pStatusAt(d, ref){ if (d.prior) return "입사 전"; if (d.start && d.start > ref) return "예정"; if (d.end && d.end < ref) return "종료"; if (!d.end && d.ended) return "종료"; return d.start ? "진행 중" : pStatus(d); }
+  function pStatusAt(d, ref){ if (d.prior) return "입사 전"; if (d.retired && d.retired.at && d.start && d.start > d.retired.at) return "종료"; if (d.start && d.start > ref) return "예정"; if (d.end && d.end < ref) return "종료"; if (!d.end && d.ended) return "종료"; return d.start ? "진행 중" : pStatus(d); }
   function genStatus(def, d){ var g = def.gen; if (g.status === "period") return genRef ? pStatusAt(d, genRef) : pStatus(d); if (g.status) return d[g.status] || "-"; return ""; }
   function stCls(s){ return /종료|종결|완료|시행$|현행 유지|입사 전/.test(s) ? "neutral" : /예정|접수|입법예고|승인 대기|주소 필요|검토 중|미해결|백로그|요청/.test(s) ? "warn" : /실패|해당\(인정\)/.test(s) ? "danger" : "good"; }
   function fLabel(def, k){ for (var i = 0; i < def.fields.length; i++) if (def.fields[i][0] === k) return def.fields[i][1]; return k; }
   function genCell(def, k, d){
     if (k === "_period") return esc((d.start || "") + (d.end && d.end !== d.start ? " ~ " + d.end : ""));
-    if (k === "_status"){ var s = genStatus(def, d); return '<span class="badge ' + stCls(s) + '">' + esc(s) + '</span>'; }
+    if (k === "_status"){ var s = genStatus(def, d); return '<span class="badge ' + stCls(s) + '">' + esc(s) + '</span>' + rtTag(d); }
     if (k === "_files") return (d.files || []).length ? '📎 ' + d.files.length : '';
     if (k === "_limit") return limitShort(d);
     var v = d[k]; if (v == null || v === "") return "";
@@ -2981,7 +2982,7 @@
     var linkOn = (c.id === "leave" || c.id === "absence") && def.menu === "status";
     var lkHtml = linkOn ? linkedHtml(nm(d), d.type || "", x.id) : "", limHtml = linkOn ? limitCard(d) : "";
     var kidHtml = linkOn && (linkGroupOf(d.type || "") || [])[0] === "모성·육아" ? childCards(nm(d), d, c.id + ".status") : "";
-    var m = showModal('<div style="display:flex;justify-content:space-between;gap:10px"><div>' + (g.typeF && d[g.typeF] ? genCell(def, g.typeF, d) + " " : "") + (st ? '<span class="badge ' + stCls(st) + '">' + esc(st) + '</span>' : '') +
+    var m = showModal('<div style="display:flex;justify-content:space-between;gap:10px"><div>' + (g.typeF && d[g.typeF] ? genCell(def, g.typeF, d) + " " : "") + (st ? '<span class="badge ' + stCls(st) + '">' + esc(st) + '</span>' + rtTag(d) : '') +
       '<h3 style="font-size:18px;margin-top:6px">' + esc(d[g.nameF] || "") + '</h3><div class="hint" style="font-size:12.5px">' + esc([d.org, d.team].filter(Boolean).join(" · ")) + '</div></div><button class="btn sm ghost" id="dx">닫기 ✕</button></div>' +
       '<div class="kv two" style="margin-top:12px">' + short.filter(function(z){ return z[0] !== "org" && z[0] !== "team"; }).map(function(z){ var v = d[z[0]]; return '<div class="row"><span class="hint">' + z[1] + '</span><span>' + (v == null || v === "" ? '<span class="hint">-</span>' : (z[0] === "url" ? '<a href="' + esc(v) + '" target="_blank" rel="noopener">원문 열기 ↗</a>' : esc(v) + (z[0] === "days" ? "일" : ""))) + '</span></div>'; }).join("") + '</div>' +
       long.map(function(z){ return d[z[0]] ? '<h4 style="margin:14px 0 6px;font-size:13px">' + z[1] + '</h4><div class="wraptext" style="font-size:13.5px;line-height:1.65;background:var(--paper-0);border-radius:10px;padding:12px 14px">' + esc(d[z[0]]) + '</div>' : ''; }).join("") +
@@ -3888,11 +3889,33 @@
     ["join", "입사일", /^입사 ?일(자)?$/], ["group_date", "그룹사 전적일(참고)", /전적 ?일/], ["utype", "사용자 유형", /사용자 ?유형/], ["site", "사업장", /^사업장$/], ["last_day", "마지막 근로일", /마지막 ?근로일|^퇴사 ?일(자)?$|^퇴직 ?일(자)?$/]];
   function rosterKind(pos){ pos = String(pos || "").trim(); return pos && pos !== "-" && !/팀원/.test(pos) ? "직책자" : "직원"; }
   function rosterScope(r){ return [r.part, r.team, r.office, r.hq, r.org, r.division].filter(function(v){ return v; })[0] || ""; }
+  // 인원 현황의 퇴직일자(마지막 근로일) → 근무형태·휴직·휴가 기록 적용 종료일 자동 입력 + 퇴직 표기 (재직으로 돌아오면 원래 종료일로 되돌림)
+  var RT_SRC = [["att.worktypes", "근무형태"], ["absence.status", "휴직"], ["leave.status", "휴가"]];
+  function retirePlan(ro){ var ret = {}, act = {}, out = { close: [], mark: [], back: [], noPerm: [] }, today = todayStr();
+    ro.forEach(function(r){ if (r.retired && r.last_day) ret[r.target] = r.last_day; else if (!r.retired) act[r.target] = 1; });
+    RT_SRC.forEach(function(sx){ var key = sx[0];
+      if (!can(key, "edit")){ if (can(key, "read")) out.noPerm.push(sx[1]); return; }
+      (S.recs[key] || []).forEach(function(x){ var d = x.data || {}, nm = String(d.target || "").trim(); if (!nm || d.prior) return;
+        var label = sx[1] + (d.type ? "(" + d.type + ")" : "") + (key === "att.worktypes" && d.list === "exception" ? " 예외 이력" : "");
+        var orig = d.retired ? (d.retired.end_orig || "") : (d.end || ""), ld = ret[nm];
+        var effEnd = orig || (key === "absence.status" && d.return_date ? addDay(d.return_date, -1) : "");
+        if (ld){
+          if (d.retired && d.retired.at === ld) return;
+          var nd = Object.assign({}, d); nd.end = orig; delete nd.retired;
+          if (d.start && d.start > ld){ nd.retired = { at: ld, end_orig: orig, set: today }; out.mark.push({ x: x, key: key, name: nm, label: label, data: nd, from: d.start }); return; }
+          if (d.ended && !orig) { if (d.retired) out.back.push({ x: x, key: key, name: nm, label: label, data: nd, to: orig }); return; }
+          if (effEnd && effEnd <= ld){ if (d.retired) out.back.push({ x: x, key: key, name: nm, label: label, data: nd, to: orig }); return; }
+          nd.end = ld; nd.retired = { at: ld, end_orig: orig, set: today };
+          out.close.push({ x: x, key: key, name: nm, label: label, data: nd, from: effEnd || "(없음)", to: ld });
+        } else if (act[nm] && d.retired){ var bd = Object.assign({}, d, { end: d.retired.end_orig || "" }); delete bd.retired; out.back.push({ x: x, key: key, name: nm, label: label, data: bd, to: bd.end }); }
+      }); });
+    return out; }
   function openRosterUpload(done){
-    var m = showModal('<h3>인원 현황 엑셀 올리기</h3><p class="hint" style="font-size:12.5px">매월 「인원 현황 데이터」 파일을 그대로 올리세요. 열 이름을 자동으로 알아보고, 반영 전에 지금 재직자 현황과 비교해 보여 줍니다. 퇴직자는 지우지 않고 마지막 근로일과 함께 남깁니다. <b>휴대폰 번호는 읽지도 저장하지도 않습니다.</b> 사람은 사번, 없으면 이름(동명이인은 A·B가 붙은 이름)으로 맞춥니다.</p>' +
+    var m = showModal('<h3>인원 현황 엑셀 올리기</h3><p class="hint" style="font-size:12.5px">매월 「인원 현황 데이터」 파일을 그대로 올리세요. 열 이름을 자동으로 알아보고, 반영 전에 지금 재직자 현황과 비교해 보여 줍니다. 퇴직자는 지우지 않고 마지막 근로일과 함께 남깁니다. 퇴직일자가 있는 사람은 근무형태·휴직·휴가 현황 기록의 적용 종료일도 퇴직일로 맞추고 「퇴직」으로 표시합니다(반영 전에 목록으로 보여 드립니다). <b>휴대폰 번호는 읽지도 저장하지도 않습니다.</b> 사람은 사번, 없으면 이름(동명이인은 A·B가 붙은 이름)으로 맞춥니다.</p>' +
       '<label class="btn" style="cursor:pointer;display:inline-block">📂 엑셀 파일 고르기<input type="file" id="roF" accept=".xlsx,.xls,.csv" hidden></label> <span class="hint" id="roName"></span><div id="roBody"></div>', "wide");
     var head = [], hIdx = 0, map = {}, fname = "", sheets = [], skipped = 0;
     $("#roF", m).onchange = async function(e){ var f = e.target.files[0]; if (!f) return; fname = f.name; $("#roName", m).textContent = f.name;
+      await Promise.all(RT_SRC.map(function(sx){ return can(sx[0], "edit") ? loadRecs(sx[0].split(".")[0], sx[0].split(".")[1]).catch(function(){ return []; }) : null; }));
       try { var wb = XLSX.read(await f.arrayBuffer(), { type: "array", cellDates: true }); } catch(err){ $("#roBody", m).innerHTML = '<div class="banner danger">파일을 읽지 못했습니다: ' + esc(err.message) + '</div>'; return; }
       sheets = wb.SheetNames.map(function(n){ var aoa = XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, defval: "", raw: false, dateNF: "yyyy-mm-dd" }), hi = -1;
         for (var i = 0; i < Math.min(15, aoa.length); i++){ if (aoa[i].some(function(c){ return ROSTER_COLS[0][2].test(String(c).trim()); }) && aoa[i].some(function(c){ return ROSTER_COLS[10][2].test(String(c).trim()); })){ hi = i; break; } }
@@ -3922,6 +3945,7 @@
       var act = ro.filter(function(r){ return !r.retired; }), noMail = act.filter(function(r){ return !/@/.test(r.email); }), noJoin = act.filter(function(r){ return !r.join; }), teams = {};
       act.forEach(function(r){ if (!r.team) return; var k = (r.org || "") + " " + r.team; teams[k] = teams[k] || { lead: false }; if (r.kind === "직책자" && !r.part) teams[k].lead = true; });
       var noLead = Object.keys(teams).filter(function(k){ return !teams[k].lead; });
+      var RP = retirePlan(ro), rpN = RP.close.length + RP.mark.length + RP.back.length;
       function lst(arr, f){ return arr.length ? '<div class="ro-list">' + arr.slice(0, 200).map(f).join("") + (arr.length > 200 ? '<div class="hint">… 외 ' + (arr.length - 200) + '명</div>' : '') + '</div>' : ''; }
       $("#roBody", m).innerHTML = '<div class="ro-sheets">읽을 시트: ' + sheets.map(function(sh, i){ return '<label' + (sh.hi < 0 ? ' class="hint" title="명단 형식(이름·로그인 아이디 제목)이 아니라 건너뜀"' : '') + '><input type="checkbox" data-sh="' + i + '"' + (sh.use ? " checked" : "") + (sh.hi < 0 ? " disabled" : "") + '> ' + esc(sh.name) + '</label>'; }).join("") + (skipped ? ' <span class="hint">· 이름 없는 줄 ' + skipped + '개는 건너뜀</span>' : '') + '</div>' +
         '<details class="mapbox" style="margin:10px 0"><summary>열 매핑 확인·변경 (' + (hIdx + 1) + '번째 줄을 제목으로 읽음 · 휴대폰 열은 읽지 않음)' + (map.target < 0 || map.email < 0 || map.join < 0 ? ' <span class="badge danger">필수 열 미지정</span>' : '') + '</summary><div class="pgrid">' +
@@ -3932,11 +3956,16 @@
         (add.length ? '<h4 class="ro-h">신규 ' + add.length + '명</h4>' + lst(add, function(r){ return '<span>' + esc(r.target) + ' <small>' + esc([r.org, r.team, r.position, r.join ? "입사 " + r.join : "", r.retired ? "퇴직 " + (r.last_day || "") : ""].filter(Boolean).join(" · ")) + '</small></span>'; }) : '') +
         (chg.length ? '<h4 class="ro-h">변경 ' + chg.length + '명</h4>' + lst(chg, function(c){ return '<span>' + esc(c.r.target) + ' <small>' + esc(c.diffs.map(function(f){ return f === "복귀" ? "퇴직 → 재직" : f === "퇴직" ? "재직 → 퇴직(" + (c.r.last_day || "") + ")" : LBL[f] + " " + (c.x.data[f] || "-") + "→" + (c.r[f] || "-"); }).join(" / ")) + '</small></span>'; }) : '') +
         (gone.length ? '<h4 class="ro-h">명단에서 빠진 사람 ' + gone.length + '명 <span class="hint" style="font-weight:500">(지우지 않고 「퇴직(명단 제외)」로 표시해 자동 메일 대상에서 뺍니다. 직접 추가한 사람은 건드리지 않습니다)</span></h4>' + lst(gone, function(x){ return '<span>' + esc(x.data.target) + ' <small>' + esc([x.data.org, x.data.team].filter(Boolean).join(" ")) + '</small></span>'; }) : '') +
+        (rpN || RP.noPerm.length ? '<h4 class="ro-h">퇴사자 현황 기록 종료 ' + (RP.close.length + RP.mark.length) + '건' + (RP.back.length ? ' · 되돌림 ' + RP.back.length + '건' : '') + ' <span class="hint" style="font-weight:500">(근무형태·휴직·휴가 현황에서 퇴직일자가 있는 사람의 기록 — 적용 종료일을 퇴직일로 바꾸고 「퇴직」으로 표시합니다. 원래 종료일은 보관합니다)</span></h4>' +
+          (RP.noPerm.length ? '<div class="hint" style="font-size:12px">' + esc(RP.noPerm.join("·")) + ' 현황은 수정 권한이 없어 건너뜁니다.</div>' : '') +
+          lst(RP.close, function(o){ return '<span>' + esc(o.name) + ' <small>' + esc(o.label) + ' · 종료일 ' + esc(o.from) + ' → ' + esc(o.to) + '</small></span>'; }) +
+          lst(RP.mark, function(o){ return '<span>' + esc(o.name) + ' <small>' + esc(o.label) + ' · ' + esc(o.from) + ' 시작 예정 → 퇴직으로 종료 표시(날짜 유지)</small></span>'; }) +
+          lst(RP.back, function(o){ return '<span>' + esc(o.name) + ' <small>' + esc(o.label) + ' · 재직(또는 퇴직일 변경)으로 종료일 ' + esc(o.to || "(없음)") + '로 되돌림</small></span>'; }) : '') +
         '<div class="form-actions"><button type="button" class="btn ghost" id="roNo">취소</button><button type="button" class="btn primary" id="roOk"' + (map.target < 0 ? " disabled" : "") + '>이대로 반영</button></div>';
       $all("[data-map]", m).forEach(function(s){ s.onchange = function(){ map[s.dataset.map] = +s.value; draw(); }; });
       $all("[data-sh]", m).forEach(function(c){ c.onchange = function(){ sheets[+c.dataset.sh].use = c.checked; draw(); }; });
       $("#roNo", m).onclick = closeModal;
-      $("#roOk", m).onclick = async function(){ var b = this; if (!confirm("신규 " + add.length + "명, 변경 " + chg.length + "명, 명단 제외 " + gone.length + "명을 재직자 현황에 반영할까요?")) return; b.disabled = true; b.textContent = "반영 중…";
+      $("#roOk", m).onclick = async function(){ var b = this; if (!confirm("신규 " + add.length + "명, 변경 " + chg.length + "명, 명단 제외 " + gone.length + "명을 재직자 현황에 반영할까요?" + (rpN ? "\n퇴사자 현황 기록 종료 " + (RP.close.length + RP.mark.length) + "건" + (RP.back.length ? ", 되돌림 " + RP.back.length + "건" : "") + "도 함께 반영합니다." : ""))) return; b.disabled = true; b.textContent = "반영 중…";
         try {
           var now = new Date().toISOString(), today = todayStr();
           function pick(r){ var o = { list: "emp", source: "roster", roster_at: today, roster_status: r.status || "", kind: r.kind, scope: r.scope || "" }; ["target", "emp_id"].concat(FLD).forEach(function(f){ o[f] = r[f] || ""; }); if (r.retired) o.inactive = true; return o; }
@@ -3949,7 +3978,11 @@
           for (var i = 0; i < ins.length; i += 300){ var r1 = await sb.from("portal_records").insert(ins.slice(i, i + 300)); if (r1.error) throw r1.error; b.textContent = "반영 중… 신규 " + Math.min(i + 300, ins.length) + " / " + ins.length; }
           for (var j = 0; j < ups.length; j += 15){ var rs = await Promise.all(ups.slice(j, j + 15).map(function(u){ return sb.from("portal_records").update({ data: u.data, updated_by: me.email, updated_at: now }).eq("id", u.id).select("id"); }));
             rs.forEach(function(r2){ if (r2.error) throw r2.error; }); b.textContent = "반영 중… 변경 " + Math.min(j + 15, ups.length) + " / " + ups.length; }
-          var r3 = await sb.from("portal_records").insert({ cat: "home", menu: "staff", data: { list: "roster_log", at: today, by: me.name, file: fname, total: ro.length, active: act.length, add: add.length, chg: chg.length, gone: gone.length, no_mail: noMail.length, kept: keep.length }, updated_by: me.email }); if (r3.error) throw r3.error;
+          var rpAll = RP.close.concat(RP.mark).concat(RP.back);
+          for (var q = 0; q < rpAll.length; q += 15){ var rq = await Promise.all(rpAll.slice(q, q + 15).map(function(o){ return sb.from("portal_records").update({ data: o.data, updated_by: me.email, updated_at: now }).eq("id", o.x.id).select("id"); }));
+            rq.forEach(function(r2){ if (r2.error) throw r2.error; }); b.textContent = "반영 중… 퇴사자 기록 " + Math.min(q + 15, rpAll.length) + " / " + rpAll.length; }
+          rpAll.forEach(function(o){ var bf = o.x.data; o.x.data = o.data; logChange(o.key, "edit", o.name + " · 퇴사 자동 종료", bf, o.data); });
+          var r3 = await sb.from("portal_records").insert({ cat: "home", menu: "staff", data: { list: "roster_log", at: today, by: me.name, file: fname, total: ro.length, active: act.length, add: add.length, chg: chg.length, gone: gone.length, no_mail: noMail.length, kept: keep.length, ret_close: RP.close.length + RP.mark.length, ret_back: RP.back.length }, updated_by: me.email }); if (r3.error) throw r3.error;
           logp("home.staff", "roster", fname + " +" + add.length + " ~" + chg.length + " -" + gone.length);
           delete S.recs["home.staff"]; closeModal(); toast("재직자 현황을 반영했습니다."); done(); amBadgeRefresh();
         } catch(err){ alert("반영하지 못했습니다: " + (err.message || err)); b.disabled = false; b.textContent = "이대로 반영"; } };
@@ -4136,7 +4169,7 @@
       (issOn && f.iss ? issueLvSel(f, issueCount(key, all)) : '') + '<span class="grow"></span>' +
       '<span class="hint" id="wtCnt" style="font-size:12px"></span><button class="btn sm" id="rCsv">CSV 내려받기</button>' + (w ? '<button class="btn sm primary" id="rAdd">+ ' + esc(def.noun) + ' 추가</button>' : '') + '</div>' +
       '<div id="wtTbl"></div>';
-    function stBadge(d){ var s = wtStatus(d); return '<span class="badge ' + (s === "종료" ? "neutral" : s === "예정" ? "warn" : "good") + '">' + s + '</span>'; }
+    function stBadge(d){ var s = wtStatus(d); return '<span class="badge ' + (s === "종료" ? "neutral" : s === "예정" ? "warn" : "good") + '">' + s + '</span>' + rtTag(d); }
     var cols = tab === "worktypes"
       ? [["구분", function(d){ return typeBadges(d); }], ["이름", function(d){ return '<b>' + esc(d.target || "") + '</b>' + orgChangedBadge(nm(d)); }], ["소속", function(d){ return esc(wtOrg(d)); }], ["팀", function(d){ return esc(wtTeam(d)); }],
          ["사용 회차", function(d, x){ var r = rounds[x.id]; return r ? '<span class="round">' + r.n + '회차</span>' + (r.total > 1 ? ' <span class="hint" style="font-size:11px">/ 총 ' + r.total + '회</span>' : '') : ''; }],
@@ -4196,7 +4229,7 @@
     var r = tab === "worktypes" ? shortRounds(S.recs[key])[x.id] : null;
     var hist = r && r.total > 1 ? '<h4 style="margin:14px 0 6px;font-size:13px">' + esc(r.reason) + ' 근로시간 단축 사용 내역 (총 ' + r.total + '회) <span class="hint" style="font-weight:400">· 같은 사유끼리만 셉니다</span></h4><div class="tbl-box"><table class="rec compact"><thead><tr><th>회차</th><th>적용기간</th><th>단축</th><th>1주 소정근로시간</th><th>상태</th><th>문서</th></tr></thead><tbody>' +
       r.list.map(function(y, i){ var e = y.data; var m = /1일 (\d+(?:\.\d+)?)시간 단축/.exec(e.content || ""); return '<tr class="' + (y.id === x.id ? "cur" : "") + '"><td><b>' + (i + 1) + '회차</b></td><td>' + esc((e.start || "") + " ~ " + (e.end || "")) + '</td><td>' + esc((e.tags || "").replace(" 근로시간 단축", "")) + (m ? " · 1일 " + m[1] + "h" : "") + '</td><td>' + (e.weekly_hours ? esc(e.weekly_hours) + "시간" : "") + '</td><td>' + esc(wtStatus(e)) + '</td><td style="font-size:12px">' + esc(e.basis || "") + '</td></tr>'; }).join("") + '</tbody></table></div>' : '';
-    var m = showModal('<div style="display:flex;justify-content:space-between;gap:10px"><div>' + typeBadges(d) + ' <span class="badge ' + (wtStatus(d) === "종료" ? "neutral" : "good") + '">' + wtStatus(d) + '</span>' + (r ? ' <span class="badge neutral">' + r.n + '회차' + (r.total > 1 ? ' / 총 ' + r.total + '회' : '') + '</span>' : '') + '<h3 style="font-size:18px;margin-top:6px">' + esc(d.target || "") + '</h3><div class="hint" style="font-size:12.5px">' + esc([wtOrg(d), wtTeam(d)].filter(Boolean).join(" · ")) + '</div></div><button class="btn sm ghost" id="dx">닫기 ✕</button></div>' +
+    var m = showModal('<div style="display:flex;justify-content:space-between;gap:10px"><div>' + typeBadges(d) + ' <span class="badge ' + (wtStatus(d) === "종료" ? "neutral" : "good") + '">' + wtStatus(d) + '</span>' + rtTag(d) + (r ? ' <span class="badge neutral">' + r.n + '회차' + (r.total > 1 ? ' / 총 ' + r.total + '회' : '') + '</span>' : '') + '<h3 style="font-size:18px;margin-top:6px">' + esc(d.target || "") + '</h3><div class="hint" style="font-size:12.5px">' + esc([wtOrg(d), wtTeam(d)].filter(Boolean).join(" · ")) + '</div></div><button class="btn sm ghost" id="dx">닫기 ✕</button></div>' +
       '<div class="kv" style="margin-top:12px">' + def.fields.filter(function(f){ return ["type", "target", "org", "team", "content"].indexOf(f[0]) < 0 && !(WT_CHILD_F.indexOf(f[0]) >= 0 && !d[f[0]]); }).map(function(f){ var v = d[f[0]]; return '<div class="row"><span class="hint">' + f[1] + '</span><span>' + (v == null || v === "" ? '<span class="hint">-</span>' : (f[0] === "sched" ? esc(schedText(v)) : esc(v) + (f[0] === "weekly_hours" ? "시간" : ""))) + '</span></div>'; }).join("") +
       (d.op_flag ? '<div class="row"><span class="hint">운영여부(원본)</span><span>' + esc(d.op_flag) + '</span></div>' : '') + '</div>' +
       '<h4 style="margin:14px 0 6px;font-size:13px">세부 내용</h4><div class="wraptext" style="font-size:13.5px;line-height:1.65;background:var(--paper-0);border-radius:10px;padding:12px 14px">' + (d.content ? esc(d.content) : '<span class="hint">-</span>') + '</div>' + hist + (tab === "worktypes" && wtHas(d, SHORT_T) ? shortDeadlineCard(d) + (/육아기|임신기/.test(shortReason(d)) ? childCards(nm(d), d, "att.worktypes") : "") : "") + (tab === "worktypes" ? orgHistHtml(nm(d)) + linkedHtml(nm(d), recType("att.worktypes", d), x.id) : "") +
