@@ -4245,7 +4245,7 @@
      근태 위반자 관리: 대시보드 / 자동 필터링 / 원본 데이터 / 조치 대상 목록 / 메일 발송
      (그룹웨어가 바뀌면 열 매핑·기준값만 다시 맞추면 되도록 설정은 DB에 보관)
      ===================================================================== */
-  var VIOL_TABS = [["dash", "대시보드"], ["filter", "자동 필터링"], ["hist", "저장 이력"], ["targets", "조치 대상 목록"], ["mail", "메일 발송"], ["raw", "원본 데이터"]];
+  var VIOL_TABS = [["dash", "대시보드"], ["filter", "자동 필터링"], ["hist", "저장 이력"], ["targets", "조치 대상 목록"], ["cumul", "누적 대상자"], ["mail", "메일 발송"], ["raw", "원본 데이터"]];
   var BUCKET = "portal-files";
   var ATT = { loaded: false, months: [], settings: {}, mails: [] };
   var violQ = "", violSite = "", dashYear = null, dashSite = "";
@@ -4282,7 +4282,7 @@
       var dq = ATT.months.map(function(m){ return quarterOf(m.year, m.month); }).concat((S.recs["att.violations"] || []).map(function(x){ return x.data.quarter; })).filter(Boolean).sort();
       violQ = dq[dq.length - 1] || curQuarter();
     }
-    ({ dash: vDash, filter: vFilter, hist: vHist, raw: vRaw, targets: vTargets, mail: vMail })[sub](c);
+    ({ dash: vDash, filter: vFilter, hist: vHist, raw: vRaw, targets: vTargets, cumul: vCumul, mail: vMail })[sub](c);
   }
   function allQuarters(){
     var s = {}; ATT.months.forEach(function(m){ s[quarterOf(m.year, m.month)] = 1; });
@@ -4991,6 +4991,87 @@
       };
     });
     $all("tr[data-rid]", host).forEach(function(tr){ tr.onclick = function(){ var x = rows.filter(function(y){ return y.id === tr.dataset.rid; })[0]; if (canEditRow(x)) openRecord(c, "violations", x, rer); }; });
+  }
+  /* ---------- v48: 누적 대상자 (조치 대상 목록에 한 번이라도 있었던 사람 전체, 읽기 전용) ---------- */
+  var CU = { y: "", q: "", sort: "recent", sel: {} };
+  function cuQL(q){ return q.slice(2, 4) + "." + q.slice(5, 6) + "Q"; }
+  function cuPeople(yr){
+    var g = {};
+    (S.recs["att.violations"] || []).forEach(function(x){ var d = x.data || {}; if (!d.name || !/^\d{4}-[1-4]Q$/.test(d.quarter || "")) return; if (yr && d.quarter.slice(0, 4) !== String(yr)) return;
+      var p = g[d.name] || (g[d.name] = { name: d.name, dept: "", rank: "", email: "", recs: [] }); p.recs.push(x); });
+    return Object.keys(g).map(function(k){ var p = g[k]; p.recs.sort(function(a, b){ return a.data.quarter < b.data.quarter ? -1 : a.data.quarter > b.data.quarter ? 1 : 0; });
+      var last = p.recs[p.recs.length - 1].data; p.dept = last.dept || ""; p.rank = last.rank || ""; p.email = last.email || "";
+      p.qs = p.recs.map(function(x){ return x.data.quarter; }); p.first = p.qs[0]; p.last = p.qs[p.qs.length - 1];
+      var inc = p.recs.filter(function(x){ return !x.data.exclude; });
+      p.nq = inc.length; p.nAll = p.recs.length;
+      p.late = inc.reduce(function(a, x){ return a + (+x.data.late || 0); }, 0);
+      p.short_h = r2(inc.reduce(function(a, x){ return a + (+x.data.short_h || 0); }, 0));
+      p.missing = inc.reduce(function(a, x){ return a + (+x.data.missing || 0); }, 0);
+      p.maxStep = inc.reduce(function(a, x){ return Math.max(a, appliedStep(x.data)); }, 0);
+      p.lastStep = appliedStep(last);
+      var ys = {}; p.recs.forEach(function(x){ var y = x.data.quarter.slice(0, 4), o = ys[y] || (ys[y] = { y: y, nq: 0, late: 0, short_h: 0, missing: 0, maxStep: 0 }); if (x.data.exclude) return; o.nq++; o.late += +x.data.late || 0; o.short_h = r2(o.short_h + (+x.data.short_h || 0)); o.missing += +x.data.missing || 0; o.maxStep = Math.max(o.maxStep, appliedStep(x.data)); });
+      p.years = Object.keys(ys).sort().map(function(y){ return ys[y]; });
+      return p; });
+  }
+  function cuRow(x){ var d = x.data, ml = mailOf(d.quarter, d.name);
+    return { q: d.quarter, late: +d.late || 0, short_h: +d.short_h || 0, missing: +d.missing || 0, base: baseStep(d), step: appliedStep(d), status: d.status || "", ex: !!d.exclude, exr: d.exclude_reason || "", mail: ml ? ml.status + (ml.sent_at ? " " + String(ml.sent_at).slice(0, 10) : "") : "", note: d.note || "", months: (d.auto && d.auto.months) || {} }; }
+  function cuXlsx(people, fname){
+    var wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["성명", "소속", "구분", "대상 분기 수(포함)", "최초 분기", "최근 분기", "지각 누적(회)", "미달 누적", "누락 누적(회)", "최고 적용 단계", "최근 적용 단계", "대상 분기"]].concat(people.map(function(p){ return [p.name, p.dept, p.rank, p.nq, qLabel(p.first), qLabel(p.last), p.late, hm(p.short_h), p.missing, STEP[p.maxStep], STEP[p.lastStep], p.qs.map(cuQL).join(", ")]; }))), "누적 요약");
+    var yr = [["성명", "소속", "연도", "대상 분기 수", "지각(회)", "미달", "누락(회)", "최고 적용 단계"]]; people.forEach(function(p){ p.years.forEach(function(o){ yr.push([p.name, p.dept, o.y, o.nq, o.late, hm(o.short_h), o.missing, STEP[o.maxStep]]); }); });
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(yr), "연도별");
+    var qr = [["성명", "소속", "분기", "지각(회)", "미달", "누락(회)", "기준 단계", "적용 단계", "진행 상태", "포함 여부", "제외 사유", "메일", "비고"]];
+    people.forEach(function(p){ p.recs.forEach(function(x){ var r = cuRow(x); qr.push([p.name, p.dept, qLabel(r.q), r.late, hm(r.short_h), r.missing, STEP[r.base], STEP[r.step], r.status, r.ex ? "제외" : "포함", r.exr, r.mail, r.note]); }); });
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(qr), "분기별 상세");
+    XLSX.writeFile(wb, fname.replace(/[\\\/:*?"<>|]/g, "") + ".xlsx"); logp("att.violations", "export", "누적 대상자 " + people.length + "명");
+  }
+  function cuPerson(name){
+    var p = cuPeople("").filter(function(z){ return z.name === name; })[0]; if (!p) return; var tab = "q";
+    var m = showModal("", "wide");
+    function draw(){
+      var body;
+      if (tab === "q") body = '<table class="rec compact res-t"><thead><tr><th>분기</th><th>월별 지각</th><th>지각 계</th><th>미달 계</th><th>누락</th><th>기준 단계</th><th>적용 단계</th><th>진행 상태</th><th>메일</th><th>비고</th></tr></thead><tbody>' +
+        p.recs.map(function(x){ var r = cuRow(x); return '<tr' + (r.ex ? ' class="ended" title="제외: ' + esc(r.exr) + '"' : '') + '><td><b>' + qLabel(r.q) + '</b>' + (r.ex ? ' <span class="badge neutral">제외</span>' : '') + '</td><td style="font-size:12px">' + qMonths(r.q).map(function(ym){ var mm = r.months[ym[1]]; return ym[1] + "월 " + (mm ? mm.late || 0 : "-"); }).join(" · ") + '</td><td>' + r.late + '</td><td>' + (r.short_h ? hm(r.short_h) : "") + '</td><td>' + (r.missing || "") + '</td><td>' + stepBadge(r.base) + '</td><td>' + stepBadge(r.step) + '</td><td>' + esc(r.status) + '</td><td style="font-size:12px">' + esc(r.mail) + '</td><td style="font-size:12px;text-align:left">' + esc(r.note) + '</td></tr>'; }).join("") + '</tbody></table>';
+      else if (tab === "y") body = '<table class="rec compact res-t"><thead><tr><th>연도</th><th>대상 분기 수</th><th>지각(회)</th><th>미달</th><th>누락(회)</th><th>최고 적용 단계</th></tr></thead><tbody>' +
+        p.years.map(function(o){ return '<tr><td><b>' + o.y + '년</b></td><td>' + o.nq + '</td><td>' + o.late + '</td><td>' + (o.short_h ? hm(o.short_h) : "") + '</td><td>' + (o.missing || "") + '</td><td>' + stepBadge(o.maxStep) + '</td></tr>'; }).join("") + '</tbody></table>';
+      else body = '<div class="mini-stats"><div class="ms">대상 분기(포함)<b>' + p.nq + '</b></div><div class="ms">지각 누적<b>' + p.late + '회</b></div><div class="ms">미달 누적<b>' + hm(p.short_h) + '</b></div><div class="ms">누락 누적<b>' + p.missing + '회</b></div><div class="ms">최고 단계<b>' + STEP[p.maxStep] + '</b></div></div><p class="hint">최초 ' + qLabel(p.first) + ' · 최근 ' + qLabel(p.last) + (p.nAll > p.nq ? ' · 제외 처리된 분기 ' + (p.nAll - p.nq) + '개는 합계에서 뺐습니다.' : '') + '</p>';
+      m.innerHTML = '<div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start"><div><h3 style="margin:0">' + esc(p.name) + ' <span class="hint" style="font-size:13px;font-weight:400">' + esc(p.dept) + ' · ' + esc(p.rank) + '</span></h3><div class="hint" style="font-size:12.5px">조치 대상 목록 기록 기준 누적 이력 (수정은 「조치 대상 목록」에서)</div></div><div style="display:flex;gap:6px"><button class="btn sm" id="cuX1">엑셀 내려받기</button><button class="btn sm ghost" id="cuC">닫기 ✕</button></div></div>' +
+        '<div class="gtabs" style="margin-top:12px">' + [["q", "분기별"], ["y", "연도별"], ["a", "전체"]].map(function(t){ return '<button class="' + (tab === t[0] ? "on" : "") + '" data-ct="' + t[0] + '">' + t[1] + '</button>'; }).join("") + '</div><div class="tbl-box" style="max-height:none">' + body + '</div>';
+      $("#cuC", m).onclick = closeModal; $("#cuX1", m).onclick = function(){ cuXlsx([p], "근태 누적 이력_" + p.name); };
+      $all("[data-ct]", m).forEach(function(b){ b.onclick = function(){ tab = b.dataset.ct; draw(); }; });
+    }
+    draw();
+  }
+  function vCumul(c){
+    var host = $("#vb"), all = cuPeople(""), ys = {}; all.forEach(function(p){ p.qs.forEach(function(q){ ys[q.slice(0, 4)] = 1; }); });
+    var yl = Object.keys(ys).sort().reverse(); if (CU.y && !ys[CU.y]) CU.y = "";
+    var people = CU.y ? cuPeople(CU.y) : all;
+    var h = '<div class="rec-tools"><label class="hint" style="font-size:12.5px;display:flex;gap:6px;align-items:center">연도<select id="cuY"><option value="">전체 기간</option>' + yl.map(function(y){ return '<option' + (y === CU.y ? " selected" : "") + '>' + y + '</option>'; }).join("") + '</select></label>' +
+      '<input type="search" id="cuQ" placeholder="성명·소속 검색" value="' + esc(CU.q) + '"><label class="hint" style="font-size:12.5px;display:flex;gap:6px;align-items:center">정렬<select id="cuS">' + [["recent", "최근 대상 순"], ["nq", "대상 횟수 많은순"], ["late", "지각 누적 많은순"], ["short", "미달 누적 많은순"], ["step", "최고 단계 높은순"], ["name", "이름순"]].map(function(o){ return '<option value="' + o[0] + '"' + (o[0] === CU.sort ? " selected" : "") + '>' + o[1] + '</option>'; }).join("") + '</select></label>' +
+      '<span class="grow"></span><span class="hint" id="cuN" style="font-size:12px"></span><button class="btn sm" id="cuXs">선택 엑셀</button><button class="btn sm" id="cuXa">보이는 전체 엑셀</button></div>' +
+      '<div class="hint" style="font-size:12.5px;margin-bottom:10px">조치 대상 목록에 한 번이라도 올랐던 사람을 모두 모아 둔 표입니다(기록이 있는 처음부터). 합계는 「포함」인 분기만 더하고, 제외된 분기도 이력에는 보입니다. 이름을 누르면 분기별·연도별·전체 이력을 보고 엑셀로 받을 수 있습니다. 수정은 「조치 대상 목록」에서 합니다.</div>' +
+      '<div class="mini-stats"><div class="ms">누적 인원<b>' + people.length + '</b></div><div class="ms">2개 분기 이상<b>' + people.filter(function(p){ return p.nq >= 2; }).length + '</b></div><div class="ms">면담 이상 경험<b>' + people.filter(function(p){ return p.maxStep >= 3; }).length + '</b></div></div>' +
+      '<div class="tbl-box"><table class="rec compact" id="cuT"></table></div>';
+    host.innerHTML = h;
+    function draw(){
+      var q = CU.q.trim(), l = people.filter(function(p){ return !q || (p.name + " " + p.dept).indexOf(q) >= 0; });
+      var k = CU.sort; l.sort(function(a, b){ return k === "name" ? a.name.localeCompare(b.name) : (k === "recent" ? (a.last < b.last ? 1 : a.last > b.last ? -1 : 0) : k === "nq" ? b.nq - a.nq : k === "late" ? b.late - a.late : k === "short" ? b.short_h - a.short_h : b.maxStep - a.maxStep) || a.name.localeCompare(b.name); });
+      var allOn = l.length && l.every(function(p){ return CU.sel[p.name]; });
+      $("#cuT").innerHTML = '<thead><tr><th><input type="checkbox" id="cuAll"' + (allOn ? " checked" : "") + '></th><th>성명</th><th>소속</th><th>구분</th><th>대상 분기 수</th><th>지각 누적</th><th>미달 누적</th><th>누락 누적</th><th>최고 단계</th><th>최근 단계</th><th>분기별 이력</th></tr></thead><tbody>' +
+        (l.length ? l.map(function(p){ return '<tr class="clk" data-cup="' + esc(p.name) + '"><td><input type="checkbox" data-cus="' + esc(p.name) + '"' + (CU.sel[p.name] ? " checked" : "") + '></td><td><b>' + esc(p.name) + '</b></td><td>' + esc(p.dept) + '</td><td>' + esc(p.rank) + '</td><td class="n">' + p.nq + (p.nAll > p.nq ? ' <span class="hint" style="font-size:11px">(+제외 ' + (p.nAll - p.nq) + ')</span>' : '') + '</td><td class="n">' + (p.late || "") + '</td><td class="n">' + (p.short_h ? hm(p.short_h) : "") + '</td><td class="n">' + (p.missing || "") + '</td><td>' + stepBadge(p.maxStep) + '</td><td>' + stepBadge(p.lastStep) + '</td><td style="font-size:12px;text-align:left">' +
+          p.recs.map(function(x){ return '<span style="white-space:nowrap;' + (x.data.exclude ? "opacity:.5;text-decoration:line-through" : "") + '">' + cuQL(x.data.quarter) + ' ' + STEP[appliedStep(x.data)] + '</span>'; }).join(" · ") + '</td></tr>'; }).join("")
+          : '<tr><td colspan="11" class="hint" style="padding:18px">해당하는 사람이 없습니다. 조치 대상 목록에 기록이 생기면 여기에 쌓입니다.</td></tr>') + '</tbody>';
+      var n = Object.keys(CU.sel).filter(function(z){ return CU.sel[z]; }).length; $("#cuN").textContent = n ? n + "명 선택" : "";
+      $("#cuAll").onchange = function(e){ l.forEach(function(p){ CU.sel[p.name] = e.target.checked; }); draw(); };
+      $all("[data-cus]", host).forEach(function(cb){ cb.onclick = function(e){ e.stopPropagation(); }; cb.onchange = function(){ CU.sel[cb.dataset.cus] = cb.checked; var n2 = Object.keys(CU.sel).filter(function(z){ return CU.sel[z]; }).length; $("#cuN").textContent = n2 ? n2 + "명 선택" : ""; }; });
+      $all("tr[data-cup]", host).forEach(function(tr){ tr.onclick = function(){ cuPerson(tr.dataset.cup); }; });
+      $("#cuXa").onclick = function(){ if (!l.length){ alert("내려받을 사람이 없습니다."); return; } cuXlsx(l, "근태 누적 대상자_" + (CU.y || "전체 기간")); };
+    }
+    $("#cuY").onchange = function(e){ CU.y = e.target.value; vCumul(c); };
+    $("#cuS").onchange = function(e){ CU.sort = e.target.value; draw(); };
+    $("#cuQ").addEventListener("input", function(e){ CU.q = e.target.value; draw(); });
+    $("#cuXs").onclick = function(){ var l = people.filter(function(p){ return CU.sel[p.name]; }); if (!l.length){ alert("내려받을 사람을 먼저 체크하세요."); return; } cuXlsx(l, "근태 누적 대상자_선택 " + l.length + "명"); };
+    draw();
   }
   function pasteRecords(c, after){
     var key = "att.violations";
