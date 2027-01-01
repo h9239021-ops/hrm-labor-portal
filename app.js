@@ -1908,8 +1908,15 @@
   var STEP = ["-", "안내", "계획서 제출", "면담", "경고", "견책 검토", "인사위원회 검토"];
   function lateStep(n){ n = +n || 0; return n <= 0 ? 0 : n <= 4 ? 1 : n <= 9 ? 2 : 3; }
   function shortStep(h){ h = +h || 0; return h <= 0 ? 0 : h < 1 ? 1 : h < 16 ? 2 : h < 40 ? 3 : 4; }
-  function baseStep(d){ return Math.max(lateStep(d.late), shortStep(d.short_h)); }
-  function appliedStep(d){ return d.step != null && d.step !== "" ? +d.step : baseStep(d); }
+  // v49: 지각·미달 단계를 따로 계산. 같은 해 이전 분기(제외 아님)에도 지각이 있었으면, 이번 분기 지각 기준이 「안내」일 때 「계획서 제출」로 상향
+  function setN(v){ return v != null && v !== ""; }
+  function lateRepeat(d){ var y = String(d.quarter || "").slice(0, 4); if (!y || !(+d.late > 0)) return false;
+    return (S.recs["att.violations"] || []).some(function(x){ var e = x.data; return e.name === d.name && !e.exclude && (+e.late || 0) > 0 && String(e.quarter || "").slice(0, 4) === y && String(e.quarter) < d.quarter; }); }
+  function lateUp(d){ return !setN(d.late_step) && lateStep(d.late) === 1 && lateRepeat(d); }
+  function lateStepOf(d){ return setN(d.late_step) ? +d.late_step : lateUp(d) ? 2 : lateStep(d.late); }
+  function shortStepOf(d){ return setN(d.short_step) ? +d.short_step : shortStep(d.short_h); }
+  function baseStep(d){ return Math.max(lateStepOf(d), shortStepOf(d)); }
+  function appliedStep(d){ return setN(d.step) ? +d.step : baseStep(d); }
   function stepBadge(i){ var cls = i <= 0 ? "neutral" : i === 1 ? "info" : i === 2 ? "warn" : "danger"; return '<span class="badge ' + cls + '">' + STEP[i] + '</span>'; }
   function actor(d, step){
     var rk = d.rank || "팀원";
@@ -1946,7 +1953,7 @@
         ["start", "적용일(시작)", "date"], ["end", "적용 종료일(기간이면 입력 · 지나면 자동 종료)", "date"], ["tags", "태그", "text", "쉼표로 구분"], ["basis", "요청자·근거", "text"], ["content", "세부 내용", "textarea"]] },
     violations: { menu: "violations", title: "조치 대상", noun: "조치 대상",
       fields: [["quarter", "분기", "text", "예: 2026-3Q"], ["name", "성명", "text"], ["dept", "소속", "text"], ["rank", "구분", "select", ["팀원", "팀장", "실장 이상"]], ["email", "이메일", "text"],
-        ["late", "지각(회)", "number"], ["short_h", "미달(시간)", "number"], ["missing", "출퇴근 누락(회)", "number"], ["step", "적용 단계", "stepsel"],
+        ["late", "지각(회)", "number"], ["short_h", "미달(시간)", "number"], ["missing", "출퇴근 누락(회)", "number"], ["late_step", "지각 단계", "stepsel"], ["short_step", "미달 단계", "stepsel"], ["step", "적용 단계", "stepsel"],
         ["status", "진행 상태", "select", ["대상 확인", "안내 발송", "소명·정정 중", "정정 완료(제외)", "계획서 제출", "면담 완료", "경고", "종결"]],
         ["exclude", "조치 포함 여부", "exsel"], ["exclude_reason", "제외 사유", "text"],
         ["due", "소명 기한", "date"], ["doc", "계획서·문서", "text", "문서번호 또는 링크"], ["note", "비고", "textarea"]] }
@@ -1954,12 +1961,12 @@
   function openRecord(c, defKey, x, after, init){
     var def = REC_DEF[defKey], key = c.id + "." + def.menu, isNew = !x;
     var d = x ? Object.assign({}, x.data) : Object.assign(defKey === "violations" ? { quarter: violQ || curQuarter(), rank: "팀원", status: "대상 확인" } : {}, init || {});
-    var m = showModal('<h3>' + esc(def.title) + ' · ' + (isNew ? "추가" : "수정") + '</h3>' + (defKey === "violations" ? '<p class="hint">적용 단계를 비워 두면 기준 단계(자동 계산)가 그대로 적용됩니다.</p>' : '') +
+    var m = showModal('<h3>' + esc(def.title) + ' · ' + (isNew ? "추가" : "수정") + '</h3>' + (defKey === "violations" ? '<p class="hint">지각 단계·미달 단계를 비워 두면 운영 기준으로 자동 계산합니다(같은 해 이전 분기에도 지각이 있으면 지각 「안내」→「계획서 제출」로 상향). 적용 단계를 비워 두면 둘 중 높은 단계가 적용됩니다.</p>' : '') +
       '<form class="f" id="rf">' + def.fields.map(function(f){
         var v = d[f[0]] == null ? "" : d[f[0]];
         if (f[2] === "multi"){ var cur = String(v || "").split(",").map(function(s){ return s.trim(); }); return '<div class="full"><div class="hint" style="font-size:12.5px;font-weight:600;margin-bottom:6px">' + f[1] + ' (여러 개 선택 가능)</div><div class="type-picks">' + f[3].map(function(o){ return '<label><input type="checkbox" name="' + f[0] + '" value="' + esc(o) + '"' + (cur.indexOf(o) >= 0 ? " checked" : "") + '>' + esc(o) + '</label>'; }).join("") + '</div></div>'; }
         if (f[2] === "select") return '<label>' + f[1] + '<select name="' + f[0] + '"><option value=""></option>' + f[3].map(function(o){ return '<option' + (o === v ? " selected" : "") + '>' + esc(o) + '</option>'; }).join("") + (v && f[3].indexOf(v) < 0 ? '<option selected>' + esc(v) + '</option>' : '') + '</select></label>';
-        if (f[2] === "stepsel") return '<label>' + f[1] + '<select name="step"><option value="">자동(기준 단계)</option>' + STEP.map(function(s, i){ return i ? '<option value="' + i + '"' + (String(v) === String(i) ? " selected" : "") + '>' + s + '</option>' : ''; }).join("") + '</select></label>';
+        if (f[2] === "stepsel") return '<label>' + f[1] + '<select name="' + f[0] + '"><option value="">' + (f[0] === "step" ? "자동(지각·미달 중 높은 단계)" : "자동(규칙)") + '</option>' + STEP.map(function(s, i){ return i ? '<option value="' + i + '"' + (String(v) === String(i) ? " selected" : "") + '>' + s + '</option>' : ''; }).join("") + '</select></label>';
         if (f[2] === "exsel") return '<label>' + f[1] + '<select name="exclude"><option value="">포함</option><option value="1"' + (v ? " selected" : "") + '>제외</option></select></label>';
         if (f[2] === "sched") return schedField(f, v);
         if (f[2] === "textarea") return '<label class="full">' + f[1] + '<textarea name="' + f[0] + '" rows="4">' + esc(v) + '</textarea></label>';
@@ -4950,22 +4957,22 @@
     var h = '<div class="rec-tools"><select id="tq">' + qs.map(function(q){ return '<option value="' + q + '"' + (q === violQ ? " selected" : "") + '>' + qLabel(q) + '</option>'; }).join("") + '</select>' +
       '<span class="hint" style="font-size:12px">저장된 월 결과: ' + qMonths(violQ).map(function(ym, i){ return ym[1] + "월 " + (savedM[i] ? "✓" : "–"); }).join(" · ") + '</span><span class="grow"></span>' +
       (w ? '<button class="btn sm primary" id="tSync"' + (Object.keys(per).length ? "" : " disabled") + '>월 결과로 분기 집계 반영' + (notSynced ? ' (' + notSynced + ')' : '') + '</button>' : '') + '</div>' +
-      '<div class="hint" style="font-size:12.5px;margin-bottom:10px">자동 필터링에서 저장한 3개월 결과를 사람별로 합산해 지각 횟수·미달 시간을 채우고, 운영 기준에 따라 기준 단계를 계산합니다. 조치하지 않을 사람은 「포함」 체크를 풀고 사유를 남기세요. 수기 추가·엑셀 붙여넣기도 됩니다.</div>' +
+      '<div class="hint" style="font-size:12.5px;margin-bottom:10px">자동 필터링에서 저장한 3개월 결과를 사람별로 합산해 지각 횟수·미달 시간을 채우고, 운영 기준에 따라 지각 단계·미달 단계를 따로 계산합니다(같은 해 이전 분기에도 지각이 있으면 지각 안내 → 계획서 제출로 상향, 표에 「상향」 표시). 적용 단계는 둘 중 높은 단계이며, 사람을 누르면 단계를 직접 바꿀 수 있습니다. 조치하지 않을 사람은 「포함」 체크를 풀고 사유를 남기세요. 수기 추가·엑셀 붙여넣기도 됩니다.</div>' +
       '<div class="mini-stats"><div class="ms">조치 대상(포함)<b>' + inc.length + '</b></div>' + [1, 2, 3, 4].map(function(i){ return '<div class="ms">' + STEP[i] + '<b>' + cnt[i] + '</b></div>'; }).join("") + '<div class="ms">제외<b>' + (list.length - inc.length) + '</b></div><div class="ms">정정 완료<b>' + list.filter(function(x){ return x.data.status === "정정 완료(제외)"; }).length + '</b></div></div>' +
       '<div class="rec-tools"><select id="tInc"><option value="">포함·제외 전체</option><option value="in"' + (tFilter.inc === "in" ? " selected" : "") + '>조치 포함만</option><option value="out"' + (tFilter.inc === "out" ? " selected" : "") + '>제외만</option></select>' +
-      '<select id="tS"><option value="">전체 상태</option>' + REC_DEF.violations.fields[9][3].map(function(s){ return '<option' + (s === tFilter.status ? " selected" : "") + '>' + s + '</option>'; }).join("") + '</select>' +
+      '<select id="tS"><option value="">전체 상태</option>' + REC_DEF.violations.fields.filter(function(f){ return f[0] === "status"; })[0][3].map(function(s){ return '<option' + (s === tFilter.status ? " selected" : "") + '>' + s + '</option>'; }).join("") + '</select>' +
       '<input type="search" id="tT" placeholder="성명·소속 검색" value="' + esc(tFilter.q) + '"><span class="grow"></span><button class="btn sm" id="tCsv">CSV 내려받기</button>' +
       (w ? '<button class="btn sm" id="tPaste">엑셀 붙여넣기</button><button class="btn sm" id="tAdd">+ 수기 추가</button>' : '') + '</div>' +
-      '<div class="tbl-box"><table class="rec compact"><thead><tr><th>포함</th><th>성명</th><th>소속</th><th>구분</th>' + qMonths(violQ).map(function(ym){ return '<th>' + ym[1] + '월 지각</th>'; }).join("") + '<th>지각 계</th><th>미달 계</th><th>기준 단계</th><th>적용 단계</th><th>조치 주체</th><th>진행 상태</th><th>소명 기한</th><th>출처</th></tr></thead><tbody>' +
+      '<div class="tbl-box"><table class="rec compact"><thead><tr><th>포함</th><th>성명</th><th>소속</th><th>구분</th>' + qMonths(violQ).map(function(ym){ return '<th>' + ym[1] + '월 지각</th>'; }).join("") + '<th>지각 계</th><th>미달 계</th><th>지각 단계</th><th>미달 단계</th><th>적용 단계</th><th>조치 주체</th><th>진행 상태</th><th>소명 기한</th><th>출처</th></tr></thead><tbody>' +
       (list.length ? list.map(function(x){
-        var d = x.data, b = baseStep(d), s = appliedStep(d), months = (d.auto && d.auto.months) || {};
+        var d = x.data, ls = lateStepOf(d), ss = shortStepOf(d), s = appliedStep(d), months = (d.auto && d.auto.months) || {}, tag = function(t, ti){ return ' <span class="hint" style="font-size:11px"' + (ti ? ' title="' + ti + '"' : '') + '>' + t + '</span>'; };
         var prev = rows.filter(function(y){ return y.data.name === d.name && y.data.quarter === prevQuarter(d.quarter); })[0];
         var overdue = d.due && d.due < today && ["대상 확인", "안내 발송", "소명·정정 중"].indexOf(d.status) >= 0;
         return '<tr class="clk' + (d.exclude ? " ended" : "") + '" data-rid="' + x.id + '" data-s="' + esc([d.name, d.dept, d.note, d.doc, d.email].join(" ")) + '"><td><input type="checkbox" data-inc="' + x.id + '"' + (d.exclude ? "" : " checked") + (canEditRow(x) ? "" : " disabled") + ' title="' + esc(d.exclude_reason || "") + '"></td><td><b>' + esc(d.name) + '</b></td><td>' + esc(d.dept || "") + '</td><td>' + esc(d.rank || "") + '</td>' +
           qMonths(violQ).map(function(ym){ var mm = months[ym[1]]; return '<td class="n">' + (mm ? mm.late : "") + '</td>'; }).join("") +
-          '<td class="n"><b>' + esc(d.late == null ? "" : d.late) + '</b></td><td class="n">' + (d.short_h ? hm(d.short_h) : "") + '</td><td>' + stepBadge(b) + '</td><td>' + stepBadge(s) + (s > b ? ' <span class="hint" style="font-size:11px">상향</span>' : '') + (prev ? '<div class="hint" style="font-size:11px">직전: ' + STEP[appliedStep(prev.data)] + '</div>' : '') + '</td>' +
+          '<td class="n"><b>' + esc(d.late == null ? "" : d.late) + '</b></td><td class="n">' + (d.short_h ? hm(d.short_h) : "") + '</td><td>' + (ls ? stepBadge(ls) : '') + (lateUp(d) ? tag("상향", "같은 해 이전 분기에도 지각 → 안내에서 계획서 제출로 상향") : '') + (setN(d.late_step) ? tag("수기") : '') + '</td><td>' + (ss ? stepBadge(ss) : '') + (setN(d.short_step) ? tag("수기") : '') + '</td><td>' + stepBadge(s) + (setN(d.step) ? tag("수기") : '') + (prev ? '<div class="hint" style="font-size:11px">직전: ' + STEP[appliedStep(prev.data)] + '</div>' : '') + '</td>' +
           '<td style="font-size:12px">' + esc(actor(d, s)) + '</td><td>' + esc(d.status || "") + '</td><td' + (overdue ? ' style="color:var(--danger-700);font-weight:700"' : '') + '>' + esc(d.due || "") + '</td><td>' + (d.auto ? '<span class="badge info">자동</span>' : '<span class="badge neutral">수기</span>') + '</td></tr>';
-      }).join("") : '<tr><td colspan="16" class="hint" style="padding:18px">이 분기 조치 대상이 없습니다. 자동 필터링에서 월 결과를 저장한 뒤 「월 결과로 분기 집계 반영」을 누르세요.</td></tr>') + '</tbody></table></div>';
+      }).join("") : '<tr><td colspan="17" class="hint" style="padding:18px">이 분기 조치 대상이 없습니다. 자동 필터링에서 월 결과를 저장한 뒤 「월 결과로 분기 집계 반영」을 누르세요.</td></tr>') + '</tbody></table></div>';
     host.innerHTML = h;
     function rer(){ vTargets(c); }
     $("#tq").onchange = function(ev){ violQ = ev.target.value; rer(); };
@@ -4978,7 +4985,7 @@
     if ($("#tSync")) $("#tSync").onclick = async function(){ this.disabled = true; await syncQuarter(c, violQ, ""); rer(); };
     if ($("#tAdd")) $("#tAdd").onclick = function(){ openRecord(c, "violations", null, rer); };
     if ($("#tPaste")) $("#tPaste").onclick = function(){ pasteRecords(c, rer); };
-    $("#tCsv").onclick = function(){ downloadCsv("근태 조치 대상_" + violQ, [["포함", function(x){ return x.data.exclude ? "제외" : "포함"; }], ["제외 사유", function(x){ return x.data.exclude_reason; }], ["분기", function(x){ return x.data.quarter; }], ["성명", function(x){ return x.data.name; }], ["소속", function(x){ return x.data.dept; }], ["구분", function(x){ return x.data.rank; }], ["이메일", function(x){ return x.data.email; }], ["지각", function(x){ return x.data.late; }], ["미달(h)", function(x){ return x.data.short_h; }], ["누락", function(x){ return x.data.missing; }], ["기준 단계", function(x){ return STEP[baseStep(x.data)]; }], ["적용 단계", function(x){ return STEP[appliedStep(x.data)]; }], ["진행 상태", function(x){ return x.data.status; }], ["소명 기한", function(x){ return x.data.due; }], ["계획서·문서", function(x){ return x.data.doc; }], ["비고", function(x){ return x.data.note; }]], list); };
+    $("#tCsv").onclick = function(){ downloadCsv("근태 조치 대상_" + violQ, [["포함", function(x){ return x.data.exclude ? "제외" : "포함"; }], ["제외 사유", function(x){ return x.data.exclude_reason; }], ["분기", function(x){ return x.data.quarter; }], ["성명", function(x){ return x.data.name; }], ["소속", function(x){ return x.data.dept; }], ["구분", function(x){ return x.data.rank; }], ["이메일", function(x){ return x.data.email; }], ["지각", function(x){ return x.data.late; }], ["미달(h)", function(x){ return x.data.short_h; }], ["누락", function(x){ return x.data.missing; }], ["지각 단계", function(x){ return STEP[lateStepOf(x.data)]; }], ["지각 상향", function(x){ return lateUp(x.data) ? "상향" : ""; }], ["미달 단계", function(x){ return STEP[shortStepOf(x.data)]; }], ["기준 단계", function(x){ return STEP[baseStep(x.data)]; }], ["적용 단계", function(x){ return STEP[appliedStep(x.data)]; }], ["진행 상태", function(x){ return x.data.status; }], ["소명 기한", function(x){ return x.data.due; }], ["계획서·문서", function(x){ return x.data.doc; }], ["비고", function(x){ return x.data.note; }]], list); };
     $all("[data-inc]", host).forEach(function(cb){
       cb.onclick = function(ev){ ev.stopPropagation(); };
       cb.onchange = async function(){
@@ -5014,14 +5021,14 @@
       return p; });
   }
   function cuRow(x){ var d = x.data, ml = mailOf(d.quarter, d.name);
-    return { q: d.quarter, late: +d.late || 0, short_h: +d.short_h || 0, missing: +d.missing || 0, base: baseStep(d), step: appliedStep(d), status: d.status || "", ex: !!d.exclude, exr: d.exclude_reason || "", mail: ml ? ml.status + (ml.sent_at ? " " + String(ml.sent_at).slice(0, 10) : "") : "", note: d.note || "", months: (d.auto && d.auto.months) || {} }; }
+    return { q: d.quarter, late: +d.late || 0, short_h: +d.short_h || 0, missing: +d.missing || 0, base: baseStep(d), ls: lateStepOf(d), ss: shortStepOf(d), up: lateUp(d), step: appliedStep(d), status: d.status || "", ex: !!d.exclude, exr: d.exclude_reason || "", mail: ml ? ml.status + (ml.sent_at ? " " + String(ml.sent_at).slice(0, 10) : "") : "", note: d.note || "", months: (d.auto && d.auto.months) || {} }; }
   function cuXlsx(people, fname){
     var wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["성명", "소속", "구분", "대상 분기 수(포함)", "최초 분기", "최근 분기", "지각 누적(회)", "미달 누적", "누락 누적(회)", "최고 적용 단계", "최근 적용 단계", "대상 분기"]].concat(people.map(function(p){ return [p.name, p.dept, p.rank, p.nq, qLabel(p.first), qLabel(p.last), p.late, hm(p.short_h), p.missing, STEP[p.maxStep], STEP[p.lastStep], p.qs.map(cuQL).join(", ")]; }))), "누적 요약");
     var yr = [["성명", "소속", "연도", "대상 분기 수", "지각(회)", "미달", "누락(회)", "최고 적용 단계"]]; people.forEach(function(p){ p.years.forEach(function(o){ yr.push([p.name, p.dept, o.y, o.nq, o.late, hm(o.short_h), o.missing, STEP[o.maxStep]]); }); });
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(yr), "연도별");
-    var qr = [["성명", "소속", "분기", "지각(회)", "미달", "누락(회)", "기준 단계", "적용 단계", "진행 상태", "포함 여부", "제외 사유", "메일", "비고"]];
-    people.forEach(function(p){ p.recs.forEach(function(x){ var r = cuRow(x); qr.push([p.name, p.dept, qLabel(r.q), r.late, hm(r.short_h), r.missing, STEP[r.base], STEP[r.step], r.status, r.ex ? "제외" : "포함", r.exr, r.mail, r.note]); }); });
+    var qr = [["성명", "소속", "분기", "지각(회)", "미달", "누락(회)", "지각 단계", "미달 단계", "기준 단계", "적용 단계", "진행 상태", "포함 여부", "제외 사유", "메일", "비고"]];
+    people.forEach(function(p){ p.recs.forEach(function(x){ var r = cuRow(x); qr.push([p.name, p.dept, qLabel(r.q), r.late, hm(r.short_h), r.missing, STEP[r.ls] + (r.up ? "(상향)" : ""), STEP[r.ss], STEP[r.base], STEP[r.step], r.status, r.ex ? "제외" : "포함", r.exr, r.mail, r.note]); }); });
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(qr), "분기별 상세");
     XLSX.writeFile(wb, fname.replace(/[\\\/:*?"<>|]/g, "") + ".xlsx"); logp("att.violations", "export", "누적 대상자 " + people.length + "명");
   }
@@ -5100,10 +5107,33 @@
   /* ---------- 메일 발송 (1단계: 초안 자동 생성 + 발송·회신 기록) ---------- */
   var DEF_SUBJECT = "[HRM팀] {분기} 근태 현황 확인 및 정정 요청 안내";
   var DEF_TPL = "안녕하세요, {이름}님. HRM팀입니다.\n\n회사는 선택적 근로시간제를 운영하고 있으며, 구성원 여러분의 자유와 책임을 기반으로 근태를 관리하고 있습니다.\n\n최근 근태 현황을 점검한 결과, 아래와 같이 근태 미준수 내역이 확인되어 안내드립니다.\n\n<근태 현황>\n\n■ 지각\n{월별지각}\n- {분기} 누적 지각: {분기지각}회\n\n■ 의무 근로시간 미달\n{월별미달}\n- {분기} 누적 미달 시간: {분기미달}\n\n출퇴근 기록의 누락 또는 기타 불가피한 사유로 발생하였을 가능성을 고려하여 사실 확인 및 정정 기간을 부여하고자 합니다.\n\n근태 미준수 사유가 출퇴근 기록 누락인 경우에는 {정정기한}까지 \"근무 결과 신청\" 문서를 상신하여 정정해 주시기 바랍니다.\n\n기한 내 근태 정정이 이루어지는 경우, 해당 건은 근태 미준수에서 제외됩니다.\n\n정정이 이루어지지 않는 경우, 근태 미준수 대응 프로세스에 따라 단계별 조치가 진행될 수 있습니다.\n\n근태관리와 관련하여 개인적·업무적 사유가 있거나 회사 차원의 지원이 필요한 사항이 있다면 함께 검토할 수 있도록 공유 바랍니다.\n\n감사합니다.\n\nHRM팀 드림";
+  var MT_TYPES = [["late", "지각만"], ["short", "미달만"], ["both", "지각+미달"]];
+  var DEF_ACT = { late_1: "이번 분기 지각 내역을 안내드리며, 이후 출근 시간 준수를 부탁드립니다.", late_2: "지각이 반복되어 근태 개선 계획서 제출을 요청드립니다.", late_3: "지각이 지속되어 {면담자}와의 면담이 진행될 예정입니다.", late_4: "근태 미준수가 지속되어 경고 조치가 진행될 예정입니다.",
+    short_1: "의무 근로시간 준수를 안내드리며, 근무 계획 시 참고 부탁드립니다.", short_2: "의무 근로시간 미달에 대해 근태 개선 계획서 제출을 요청드립니다.", short_3: "의무 근로시간 미달이 크게 발생하여 {면담자}와의 면담이 진행될 예정입니다.", short_4: "의무 근로시간 미달이 크게 발생하여 경고 조치가 진행될 예정입니다." };
+  function jset(k){ var v = setting(k, null); if (!v) return {}; if (typeof v === "string"){ try { return JSON.parse(v) || {}; } catch (e){ return {}; } } return v; }
+  function mtType(d){ var l = (+d.late || 0) > 0, h = (+d.short_h || 0) > 0; return l && h ? "both" : h ? "short" : "late"; }
+  function mtStep(d){ return Math.min(4, Math.max(1, appliedStep(d))); }
+  function mtSecOut(t, head){ return t.replace(new RegExp("■ " + head + "[^\\n]*\\n[\\s\\S]*?(\\n\\n|$)"), ""); }
+  function mtSecAct(t, head, ph){ return t.replace(new RegExp("(■ " + head + "[^\\n]*\\n[\\s\\S]*?)(\\n\\n)"), "$1\n- 조치: " + ph + "$2"); }
+  // 칸을 따로 만들지 않았으면 기존 공통 양식에서 유형에 맞게 ■지각 / ■의무 근로시간 미달 블록을 빼거나 조치 문구 줄을 붙여 씁니다
+  function mtDefault(type){ var b = setting("mail_tpl", DEF_TPL);
+    b = type === "short" ? mtSecOut(b, "지각") : mtSecAct(b, "지각", "{지각조치}");
+    b = type === "late" ? mtSecOut(b, "의무 근로시간 미달") : mtSecAct(b, "의무 근로시간 미달", "{미달조치}");
+    return { s: setting("mail_subject", DEF_SUBJECT), b: b }; }
+  function mtGet(type, step, all){ var o = (all || jset("mail_tpls"))[type + "_" + step]; return o && (o.s || o.b) ? { s: o.s || "", b: o.b || "", custom: true } : Object.assign(mtDefault(type), { custom: false }); }
+  function mtFor(d){ return mtGet(mtType(d), mtStep(d)); }
+  function actGet(k, all){ var v = (all || jset("mail_acts"))[k]; return setN(v) ? v : DEF_ACT[k] || ""; }
+  function interviewer(d){ return (d.rank || "팀원") === "팀원" ? "1차 상위 직책자" : "근태 담당자"; }
+  function yearSum(d){ var y = String(d.quarter || "").slice(0, 4), o = { late: 0, short_h: 0 };
+    (S.recs["att.violations"] || []).forEach(function(x){ var e = x.data; if (e.name !== d.name || e.exclude || String(e.quarter || "").slice(0, 4) !== y || String(e.quarter) > d.quarter) return; o.late += +e.late || 0; o.short_h = r2(o.short_h + (+e.short_h || 0)); }); return o; }
   function mailOf(q, name){ var l = ATT.mails.filter(function(m){ return m.quarter === q && m.name === name; }); return l[l.length - 1]; }
   function fillTpl(tpl, d, q, due){
     var ms = qMonths(q), mo = (d.auto && d.auto.months) || {};
     var qShort = q.slice(2, 4) + "년 " + q.slice(5, 6) + "분기";
+    var ls = lateStepOf(d), ss = shortStepOf(d), ys = yearSum(d);
+    tpl = tpl.replace(/\{지각조치\}/g, ls ? actGet("late_" + Math.min(4, ls)) : "").replace(/\{미달조치\}/g, ss ? actGet("short_" + Math.min(4, ss)) : "");
+    tpl = tpl.replace(/\{지각단계\}/g, STEP[ls]).replace(/\{미달단계\}/g, STEP[ss]).replace(/\{적용단계\}/g, STEP[appliedStep(d)]).replace(/\{면담자\}/g, interviewer(d))
+      .replace(/\{연간지각\}/g, String(ys.late)).replace(/\{연간미달\}/g, hm(ys.short_h));
     return tpl.replace(/\{이름\}/g, d.name || "").replace(/\{분기\}/g, qShort)
       .replace(/\{월별지각\}/g, ms.map(function(ym){ return "- " + ym[0] + "년 " + ym[1] + "월 : " + ((mo[ym[1]] && mo[ym[1]].late) || 0) + "회"; }).join("\n"))
       .replace(/\{분기지각\}/g, String(d.late || 0))
@@ -5119,30 +5149,54 @@
     var h = '<div class="rec-tools"><select id="mq">' + qs.map(function(q){ return '<option value="' + q + '"' + (q === violQ ? " selected" : "") + '>' + qLabel(q) + '</option>'; }).join("") + '</select>' +
       '<label class="hint" style="font-size:12.5px;display:flex;gap:6px;align-items:center">정정 기한<input type="date" id="mdue" value="' + esc(due) + '"' + (w ? "" : " disabled") + '></label><span class="grow"></span>' +
       (w ? '<button class="btn sm" id="mTpl">메일 양식 편집</button>' : '') + '<button class="btn sm" id="mTo">받는 사람 복사</button></div>' +
-      '<div class="hint" style="font-size:12.5px;margin-bottom:10px">조치 대상 목록에서 「포함」인 사람에게 보낼 정정 요청 메일 본문을 자동으로 만듭니다. 「메일 열기」로 메일 프로그램에서 보내거나 「본문 복사」로 그룹웨어 메일에 붙여넣은 뒤, 보냈으면 「발송 완료」를 눌러 기록하세요. (자동 발송은 다음 단계에서 연결 예정)</div>' +
+      '<div class="hint" style="font-size:12.5px;margin-bottom:10px">조치 대상 목록에서 「포함」인 사람에게 보낼 정정 요청 메일 본문을 자동으로 만듭니다. 양식은 사람마다 고치지 않고 「메일 양식 편집」에서 단계(안내·계획서 제출·면담·경고) × 유형(지각만·미달만·지각+미달)별로 한 번 만들어 두면, 각 사람의 적용 단계와 위반 유형에 맞는 양식이 자동으로 골라집니다. 「메일 열기」로 메일 프로그램에서 보내거나 「본문 복사」로 그룹웨어 메일에 붙여넣은 뒤, 보냈으면 「발송 완료」를 눌러 기록하세요. (자동 발송은 다음 단계에서 연결 예정)</div>' +
       '<div class="mini-stats"><div class="ms">메일 대상<b>' + list.length + '</b></div><div class="ms">미작성<b>' + st.none + '</b></div><div class="ms">초안<b>' + st.draft + '</b></div><div class="ms">발송<b>' + st.sent + '</b></div><div class="ms">회신<b>' + st.replied + '</b></div></div>' +
-      '<div class="tbl-box"><table class="rec compact"><thead><tr><th>성명</th><th>소속</th><th>이메일</th><th>지각</th><th>미달</th><th>적용 단계</th><th>메일 상태</th><th></th></tr></thead><tbody>' +
+      '<div class="tbl-box"><table class="rec compact"><thead><tr><th>성명</th><th>소속</th><th>이메일</th><th>지각</th><th>미달</th><th>적용 단계</th><th>적용 양식</th><th>메일 상태</th><th></th></tr></thead><tbody>' +
       (list.length ? list.map(function(x){
         var d = x.data, ml = mailOf(violQ, d.name), s = !ml ? "미작성" : ml.status;
         return '<tr><td><b>' + esc(d.name) + '</b></td><td>' + esc(d.dept || "") + '</td><td>' + (w ? '<input class="em" data-em="' + x.id + '" value="' + esc(d.email || "") + '" placeholder="이메일 입력">' : esc(d.email || "")) + '</td>' +
-          '<td class="n">' + esc(d.late || 0) + '회</td><td class="n">' + hm(d.short_h || 0) + '</td><td>' + stepBadge(appliedStep(d)) + '</td>' +
+          '<td class="n">' + esc(d.late || 0) + '회</td><td class="n">' + hm(d.short_h || 0) + '</td><td>' + stepBadge(appliedStep(d)) + '</td><td style="font-size:12px;white-space:nowrap">' + esc(MT_TYPES.filter(function(t){ return t[0] === mtType(d); })[0][1] + " · " + STEP[mtStep(d)]) + (mtFor(d).custom ? "" : ' <span class="hint" style="font-size:11px">(기본)</span>') + '</td>' +
           '<td><span class="badge ' + (s === "회신" ? "good" : s === "발송" ? "info" : s === "초안" ? "warn" : "neutral") + '">' + s + '</span>' + (ml && ml.sent_at ? '<div class="hint" style="font-size:11px">' + esc(String(ml.sent_at).slice(0, 10)) + '</div>' : '') + '</td>' +
           '<td style="white-space:nowrap"><button class="btn sm" data-mv="' + x.id + '">초안 보기</button></td></tr>';
-      }).join("") : '<tr><td colspan="8" class="hint" style="padding:18px">이 분기 메일 대상이 없습니다. 조치 대상 목록에서 대상을 확정하세요.</td></tr>') + '</tbody></table></div>';
+      }).join("") : '<tr><td colspan="9" class="hint" style="padding:18px">이 분기 메일 대상이 없습니다. 조치 대상 목록에서 대상을 확정하세요.</td></tr>') + '</tbody></table></div>';
     host.innerHTML = h;
     function rer(){ vMail(c); }
     $("#mq").onchange = function(e){ violQ = e.target.value; rer(); };
     $("#mdue").onchange = function(e){ saveSetting("due_" + violQ, e.target.value).then(rer); };
     $("#mTo").onclick = function(){ var t = list.map(function(x){ return x.data.email; }).filter(Boolean).join("; "); if (!t){ alert("이메일이 입력된 대상이 없습니다."); return; } navigator.clipboard.writeText(t).then(function(){ toast("받는 사람 " + t.split("; ").length + "명을 복사했습니다."); }); };
-    if ($("#mTpl")) $("#mTpl").onclick = function(){
-      var m = showModal('<h3>메일 양식 편집</h3><p class="hint">치환 항목: {이름} {분기} {월별지각} {분기지각} {월별미달} {분기미달} {정정기한}</p><label class="hint" style="font-size:12.5px">제목</label><input id="tS" value="' + esc(subj) + '"><label class="hint" style="font-size:12.5px">본문</label><textarea id="tB" rows="18" style="min-height:360px">' + esc(tpl) + '</textarea>' +
-        '<div class="modal-actions"><button class="btn ghost" id="tR" style="margin-right:auto">기본 양식으로</button><button class="btn ghost" id="tN">취소</button><button class="btn primary" id="tO">저장</button></div>', "wide");
-      $("#tN", m).onclick = closeModal; $("#tR", m).onclick = function(){ $("#tS", m).value = DEF_SUBJECT; $("#tB", m).value = DEF_TPL; };
-      $("#tO", m).onclick = async function(){ if (await saveSetting("mail_subject", $("#tS", m).value) && await saveSetting("mail_tpl", $("#tB", m).value)){ closeModal(); toast("메일 양식을 저장했습니다."); rer(); } };
-    };
+    if ($("#mTpl")) $("#mTpl").onclick = function(){ mtEditor(rer); };
     $all("input[data-em]", host).forEach(function(i){ i.onchange = async function(){ var x = list.filter(function(y){ return y.id === i.dataset.em; })[0], d = Object.assign({}, x.data, { email: i.value.trim() });
       var r = await sb.from("portal_records").update({ data: d, updated_by: me.email, updated_at: new Date().toISOString() }).eq("id", x.id).select("*"); if (r.error || !r.data || !r.data.length){ alert("저장하지 못했습니다: " + errMsg(r)); return; } Object.assign(x, r.data[0]); toast("이메일을 저장했습니다."); }; });
     $all("[data-mv]", host).forEach(function(b){ b.onclick = function(){ mailModal(c, list.filter(function(y){ return y.id === b.dataset.mv; })[0], rer); }; });
+  }
+  // v49: 단계 × 유형별 메일 양식 편집 (빈 칸 = 기존 공통 양식에서 자동으로 만든 기본 양식)
+  function mtEditor(after){
+    var ed = JSON.parse(JSON.stringify(jset("mail_tpls"))), acts = JSON.parse(JSON.stringify(jset("mail_acts"))), cur = { t: "both", s: 1 };
+    var PH = "{이름} {분기} {월별지각} {분기지각} {월별미달} {분기미달} {정정기한} {지각단계} {미달단계} {적용단계} {지각조치} {미달조치} {면담자} {연간지각} {연간미달}";
+    var m = showModal('<div style="display:flex;justify-content:space-between;gap:10px"><h3>메일 양식 편집 (단계 × 유형)</h3><button class="btn sm ghost" id="eX">닫기 ✕</button></div>' +
+      '<p class="hint" style="font-size:12.5px">칸을 골라 제목·본문을 고치면 그 단계·유형에 해당하는 모든 사람에게 한꺼번에 적용됩니다. 손대지 않은 칸은 기존 공통 양식에서 자동으로 만든 기본 양식을 씁니다. 적용 단계가 견책 검토 이상이면 「경고」 칸을 씁니다.<br>치환 항목: ' + esc(PH) + '</p>' +
+      '<div class="scrollx"><table class="dt" id="eGrid"></table></div>' +
+      '<div id="eCur" class="hint" style="font-size:13px;font-weight:700;margin:10px 0 4px"></div>' +
+      '<label class="hint" style="font-size:12.5px">제목</label><input id="eS"><label class="hint" style="font-size:12.5px">본문</label><textarea id="eB" rows="16" style="min-height:320px"></textarea>' +
+      '<div class="rec-tools" style="margin-top:6px"><button class="btn sm ghost" id="eDef">이 칸을 기본 양식으로</button><button class="btn sm ghost" id="eCopyT">이 양식을 같은 유형 모든 단계에 복사</button><button class="btn sm ghost" id="eCopyA">이 양식을 모든 칸에 복사</button></div>' +
+      '<details style="margin-top:12px"><summary style="cursor:pointer;font-weight:700;font-size:13px">단계별 조치 문구 — 본문의 {지각조치} · {미달조치} 자리에 들어갑니다</summary><div class="hint" style="font-size:12px;margin:6px 0">지각과 미달은 단계가 따로 매겨지므로, 지각+미달 메일에는 사람마다 각 항목의 단계에 맞는 문구가 들어갑니다. {면담자} {정정기한}도 쓸 수 있습니다.</div>' +
+      '<table class="dt"><thead><tr><th>단계</th><th>지각</th><th>의무 근로시간 미달</th></tr></thead><tbody>' + [1, 2, 3, 4].map(function(n){ return '<tr><td style="white-space:nowrap">' + STEP[n] + '</td>' + ["late", "short"].map(function(k){ return '<td><textarea data-act="' + k + "_" + n + '" rows="2" style="min-width:260px">' + esc(actGet(k + "_" + n, acts)) + '</textarea></td>'; }).join("") + '</tr>'; }).join("") + '</tbody></table></details>' +
+      '<div class="modal-actions"><button class="btn ghost" id="eN">취소</button><button class="btn primary" id="eO">저장</button></div>', "wide");
+    function commit(){ var k = cur.t + "_" + cur.s, v = { s: $("#eS", m).value, b: $("#eB", m).value }, dft = mtDefault(cur.t);
+      if (v.s === dft.s && v.b === dft.b) delete ed[k]; else ed[k] = v; }
+    function load(){ var o = mtGet(cur.t, cur.s, ed); $("#eS", m).value = o.s; $("#eB", m).value = o.b;
+      $("#eCur", m).textContent = "편집 중: " + MT_TYPES.filter(function(t){ return t[0] === cur.t; })[0][1] + " · " + STEP[cur.s] + (o.custom ? " (맞춤 양식)" : " (기본 양식)"); grid(); }
+    function grid(){ $("#eGrid", m).innerHTML = '<thead><tr><th>유형 / 단계</th>' + [1, 2, 3, 4].map(function(n){ return '<th>' + STEP[n] + '</th>'; }).join("") + '</tr></thead><tbody>' +
+      MT_TYPES.map(function(t){ return '<tr><td style="white-space:nowrap"><b>' + t[1] + '</b></td>' + [1, 2, 3, 4].map(function(n){ var on = cur.t === t[0] && cur.s === n, cu = !!(ed[t[0] + "_" + n] && (ed[t[0] + "_" + n].s || ed[t[0] + "_" + n].b));
+        return '<td><button type="button" class="btn sm' + (on ? " primary" : cu ? "" : " ghost") + '" data-cell="' + t[0] + "|" + n + '">' + (cu ? "맞춤" : "기본") + '</button></td>'; }).join("") + '</tr>'; }).join("") + '</tbody>';
+      $all("[data-cell]", m).forEach(function(b){ b.onclick = function(){ commit(); var p = b.dataset.cell.split("|"); cur = { t: p[0], s: +p[1] }; load(); }; }); }
+    load();
+    $("#eX", m).onclick = closeModal; $("#eN", m).onclick = closeModal;
+    $("#eDef", m).onclick = function(){ delete ed[cur.t + "_" + cur.s]; load(); };
+    $("#eCopyT", m).onclick = function(){ commit(); var v = { s: $("#eS", m).value, b: $("#eB", m).value }; [1, 2, 3, 4].forEach(function(n){ ed[cur.t + "_" + n] = { s: v.s, b: v.b }; }); load(); toast("같은 유형 4개 단계에 복사했습니다. 저장을 눌러야 반영됩니다."); };
+    $("#eCopyA", m).onclick = function(){ if (!confirm("지금 양식을 12개 칸 모두에 복사할까요? 유형별로 ■지각·■미달 블록이 필요 없는 칸은 직접 지워 주세요.")) return; commit(); var v = { s: $("#eS", m).value, b: $("#eB", m).value }; MT_TYPES.forEach(function(t){ [1, 2, 3, 4].forEach(function(n){ ed[t[0] + "_" + n] = { s: v.s, b: v.b }; }); }); load(); };
+    $("#eO", m).onclick = async function(){ commit(); $all("[data-act]", m).forEach(function(t){ var k = t.dataset.act; if (t.value.trim() === DEF_ACT[k] || !t.value.trim()) delete acts[k]; else acts[k] = t.value; });
+      if (await saveSetting("mail_tpls", ed) && await saveSetting("mail_acts", acts)){ closeModal(); toast("메일 양식을 저장했습니다."); after(); } };
   }
   async function upsertMail(ml, patch){
     var r = ml ? await sb.from("portal_att_mails").update(Object.assign({ updated_at: new Date().toISOString() }, patch)).eq("id", ml.id).select("*")
@@ -5153,10 +5207,11 @@
   }
   function mailModal(c, x, after){
     var d = x.data, q = violQ, ml = mailOf(q, d.name), due = setting("due_" + q, ""), w = can("att.violations", "write");
-    var subj = ml && ml.subject ? ml.subject : fillTpl(setting("mail_subject", DEF_SUBJECT), d, q, due);
-    var body = ml && ml.body ? ml.body : fillTpl(setting("mail_tpl", DEF_TPL), d, q, due);
+    var mt = mtFor(d), mtLbl = MT_TYPES.filter(function(t){ return t[0] === mtType(d); })[0][1] + " · " + STEP[mtStep(d)];
+    var subj = ml && ml.subject ? ml.subject : fillTpl(mt.s, d, q, due);
+    var body = ml && ml.body ? ml.body : fillTpl(mt.b, d, q, due);
     var m = showModal('<div style="display:flex;justify-content:space-between;gap:10px"><h3>' + esc(d.name) + ' · 정정 요청 메일</h3><button class="btn sm ghost" id="mx">닫기 ✕</button></div>' +
-      '<p class="hint">받는 사람: ' + esc(d.email || "이메일 없음 — 목록에서 입력하세요") + (ml ? ' · 상태: ' + esc(ml.status) + (ml.sent_at ? " (" + esc(String(ml.sent_at).slice(0, 10)) + ")" : "") : "") + '</p>' +
+      '<p class="hint">받는 사람: ' + esc(d.email || "이메일 없음 — 목록에서 입력하세요") + (ml ? ' · 상태: ' + esc(ml.status) + (ml.sent_at ? " (" + esc(String(ml.sent_at).slice(0, 10)) + ")" : "") : "") + ' · 적용 양식: ' + esc(mtLbl) + (mt.custom ? "" : " (기본)") + ' · 지각 ' + esc(STEP[lateStepOf(d)]) + (lateUp(d) ? "(상향)" : "") + ' / 미달 ' + esc(STEP[shortStepOf(d)]) + '</p>' +
       '<label class="hint" style="font-size:12.5px">제목</label><input id="mS" value="' + esc(subj) + '"' + (w ? "" : " readonly") + '><label class="hint" style="font-size:12.5px">본문</label><textarea id="mB" rows="18" style="min-height:360px"' + (w ? "" : " readonly") + '>' + esc(body) + '</textarea>' +
       (ml && ml.reply_note ? '<div class="banner info" style="margin:0 0 10px">회신 내용: ' + esc(ml.reply_note) + '</div>' : '') +
       '<div class="modal-actions" style="flex-wrap:wrap">' + (ml && ml.body ? '<button class="btn ghost" id="mRe" style="margin-right:auto">양식으로 다시 만들기</button>' : '') +
@@ -5164,7 +5219,7 @@
       (w ? '<button class="btn" id="mDraft">초안 저장</button><button class="btn primary" id="mSent">발송 완료 기록</button><button class="btn" id="mReply">회신 기록</button>' : '') + '</div>', "wide");
     function cur(){ return { subject: $("#mS", m).value, body: $("#mB", m).value }; }
     $("#mx", m).onclick = closeModal;
-    if ($("#mRe", m)) $("#mRe", m).onclick = function(){ $("#mS", m).value = fillTpl(setting("mail_subject", DEF_SUBJECT), d, q, due); $("#mB", m).value = fillTpl(setting("mail_tpl", DEF_TPL), d, q, due); };
+    if ($("#mRe", m)) $("#mRe", m).onclick = function(){ var t2 = mtFor(d); $("#mS", m).value = fillTpl(t2.s, d, q, due); $("#mB", m).value = fillTpl(t2.b, d, q, due); };
     $("#mCopy", m).onclick = function(){ navigator.clipboard.writeText(cur().body).then(function(){ toast("본문을 복사했습니다."); }); };
     $("#mOpen", m).onclick = function(){ var v = cur(); window.location.href = "mailto:" + encodeURIComponent(d.email) + "?subject=" + encodeURIComponent(v.subject) + "&body=" + encodeURIComponent(v.body); };
     var base = { quarter: q, name: d.name, email: d.email || "", kind: "정정 요청", record_id: x.id };
