@@ -5165,13 +5165,19 @@
     function ymL(k){ return multiY || !DB.y ? k.slice(2).replace("-", ".") : (+k.slice(5)) + "월"; }
     function fin(k){ return (allByM[k] || []).every(function(m){ return m.params && m.params.finalId; }); }
     function tot(s){ return DK.reduce(function(a, k){ return a + dMain(s, k[0]); }, 0); }
+    // v47: 상단 카드 = 선택한 범위 누적 (분기 선택 → 분기 누적, 연도만 → 연간 누적), 배지는 직전 분기(전년) 같은 범위 대비
+    var perTxt = DB.y && DB.q ? DB.y.slice(2) + "년 " + DB.q + "분기 누적" : DB.y ? DB.y + "년 누적" : DB.q ? DB.q + "분기 누적(전체 연도)" : "전체 기간 누적";
+    var prvTxt = DB.y && DB.q ? "직전 분기 대비" : DB.y ? "전년 대비" : "";
+    function prevMs(){ if (!DB.y) return null; if (DB.q){ var pq = prevQ(DB.y + "-" + DB.q + "Q"); return allMs.filter(function(m){ return quarterOf(m.year, m.month) === pq; }); } return allMs.filter(function(m){ return m.year === +DB.y - 1; }); }
+    var pMs0 = null; function pMs(){ if (pMs0 === null) pMs0 = prevMs() || []; return pMs0; }
+    var pS0 = null; function pStat(){ if (pS0 === null) pS0 = pMs().length ? dStat(dItems(pMs(), orgOf, DB.org)) : false; return pS0; }
     function card(k, label){
-      var v = latest ? dMain(mStat[latest], k) : null, pk = latest ? prevYm(latest) : null, pv = pk && allStat[pk] ? dMain(allStat[pk], k) : null;
+      var has = months.length > 0, v = has ? dMain(S0, k) : null, ps = pStat(), pv = ps ? dMain(ps, k) : null;
       var vals = spanKeys.map(function(x){ return mStat[x] ? dMain(mStat[x], k) : null; }), mx = Math.max.apply(null, [1].concat(vals.map(function(x){ return x || 0; })));
-      return '<div class="kc" data-kc="' + k + '" title="누르면 상세 분석이 열립니다"><div class="kc-l">' + label + '</div>' +
-        '<div class="kc-v"><b>' + (v == null ? "-" : v) + '</b>' + (v == null ? '<span class="kc-u">데이터 없음</span>' : '<span class="kc-u">' + dUnit(k) + ' · ' + ymL(latest) + ' 기준</span>' + dBadge(pv, v, dUnit(k))) + '</div>' +
-        (k === "missing" && latest ? '<div class="kc-s">누락 ' + mStat[latest].missing.n + '일</div>' : (k !== "late" && latest ? '<div class="kc-s">합계 ' + hhm(mStat[latest][k].h) + '</div>' : '<div class="kc-s">' + (latest ? mStat[latest].late.pn + '명' : '&nbsp;') + '</div>')) +
-        '<div class="spark">' + spanKeys.map(function(x, i){ var y = vals[i]; return '<i class="' + (x === latest ? "on" : "") + '" style="height:' + (y == null ? 3 : Math.max(6, Math.round(y / mx * 100))) + '%" title="' + ymL(x) + ': ' + (y == null ? "데이터 없음" : y + dUnit(k)) + '"></i>'; }).join("") + '</div>' +
+      return '<div class="kc" data-kc="' + k + '" title="누르면 상세 분석이 열립니다' + (prvTxt ? " · 배지: " + prvTxt + (ps ? "" : " (비교할 저장 결과 없음)") : "") + '"><div class="kc-l">' + label + '</div>' +
+        '<div class="kc-v"><b>' + (v == null ? "-" : v) + '</b>' + (v == null ? '<span class="kc-u">데이터 없음</span>' : '<span class="kc-u">' + dUnit(k) + ' · ' + perTxt + '</span>' + (prvTxt ? dBadge(pv, v, dUnit(k)) : '')) + '</div>' +
+        (!has ? '<div class="kc-s">&nbsp;</div>' : k === "missing" ? '<div class="kc-s">누락 ' + S0.missing.n + '일</div>' : k !== "late" ? '<div class="kc-s">합계 ' + hhm(S0[k].h) + '</div>' : '<div class="kc-s">' + S0.late.pn + '명</div>') +
+        '<div class="spark">' + spanKeys.map(function(x, i){ var y = vals[i]; return '<i class="' + (mStat[x] ? "on" : "") + '" style="height:' + (y == null ? 3 : Math.max(6, Math.round(y / mx * 100))) + '%" title="' + ymL(x) + ': ' + (y == null ? "데이터 없음" : y + dUnit(k)) + '"></i>'; }).join("") + '</div>' +
         '<div class="kc-h">자세히 보기 →</div></div>'; }
     // 사업부별 통계 (범위 누적 + 전월 대비 합계)
     var lpk = latest ? prevYm(latest) : null;
@@ -5189,12 +5195,12 @@
     var nhM = {}; spanKeys.concat(mKeys).forEach(function(k){ if (!nhM[k] && byM[k]) nhM[k] = dNh(byM[k], orgOf, DB.org); });
     function nhAt(k){ return byM[k] ? nhM[k] : allByM[k] ? dNh(allByM[k], orgOf, DB.org) : null; }
     var nhAll = dNh(months, orgOf, DB.org), nhLatest = (function(){ var l = mKeys.filter(function(k){ return nhM[k] && nhM[k].has; }); return l.length ? l[l.length - 1] : null; })();
-    function nhCard(kind, label){ var cur = nhLatest ? nhM[nhLatest][kind] : null, pO = nhLatest ? nhAt(prevYm(nhLatest)) : null, pv = pO && pO.has ? pO[kind].n : null;
+    function nhCard(kind, label){ var cur = nhAll.has ? nhAll[kind] : null, pO = pMs().length ? dNh(pMs(), orgOf, DB.org) : null, pv = pO && pO.has ? pO[kind].n : null;
       var vals = spanKeys.map(function(x){ return nhM[x] && nhM[x].has ? nhM[x][kind].n : null; }), mx = Math.max.apply(null, [1].concat(vals.map(function(x){ return x || 0; })));
-      return '<div class="kc" data-nhk="' + kind + '" title="누르면 ' + (nhLatest ? ymL(nhLatest) : "") + ' 명단이 열립니다"><div class="kc-l">' + label + '</div>' +
-        '<div class="kc-v"><b>' + (cur ? cur.n : "-") + '</b>' + (cur ? '<span class="kc-u">명 · ' + ymL(nhLatest) + ' 기준</span>' + dBadge(pv, cur.n, "명") : '<span class="kc-u">데이터 없음</span>') + '</div>' +
+      return '<div class="kc" data-nhk="' + kind + '" title="누르면 명단이 열립니다"><div class="kc-l">' + label + '</div>' +
+        '<div class="kc-v"><b>' + (cur ? cur.n : "-") + '</b>' + (cur ? '<span class="kc-u">명 · ' + perTxt + '</span>' + (prvTxt ? dBadge(pv, cur.n, "명") : '') : '<span class="kc-u">데이터 없음</span>') + '</div>' +
         '<div class="kc-s">' + (cur ? "총 " + hhm(cur.tot) + " · 평균 " + hhm(cur.avg) + " (1인당)" : "&nbsp;") + '</div>' +
-        '<div class="spark">' + spanKeys.map(function(x, i){ var y = vals[i]; return '<i class="' + (x === nhLatest ? "on" : "") + '" style="height:' + (y == null ? 3 : Math.max(6, Math.round(y / mx * 100))) + '%" title="' + ymL(x) + ': ' + (y == null ? "데이터 없음" : y + "명") + '"></i>'; }).join("") + '</div>' +
+        '<div class="spark">' + spanKeys.map(function(x, i){ var y = vals[i]; return '<i class="' + (y != null ? "on" : "") + '" style="height:' + (y == null ? 3 : Math.max(6, Math.round(y / mx * 100))) + '%" title="' + ymL(x) + ': ' + (y == null ? "데이터 없음" : y + "명") + '"></i>'; }).join("") + '</div>' +
         '<div class="kc-h">명단 보기 →</div></div>'; }
     function nhCells(st, key){ return ["night", "hol"].map(function(kind){ var x = st[kind]; return '<td>' + (x.n ? '<a href="javascript:void 0" data-nh="' + esc(key) + '|' + kind + '">' + x.n + '</a>' : '<span class="z">0</span>') + '</td><td>' + (x.n ? hhm(x.tot) : '<span class="z">-</span>') + '</td><td>' + (x.n ? hhm(x.avg) : '<span class="z">-</span>') + '</td>'; }).join(""); }
     var nhHead = '<tr><th rowspan="2">KEY</th><th colspan="3">야간 근로</th><th colspan="3">휴(무)일 근로</th></tr><tr><th>인원<small>(명)</small></th><th>총 시간</th><th>평균<small>(1인)</small></th><th>인원<small>(명)</small></th><th>총 시간</th><th>평균<small>(1인)</small></th></tr>';
@@ -5215,7 +5221,7 @@
       '<label>분기<select id="dQ"><option value="">전체 (1~12월)</option>' + [1, 2, 3, 4].map(function(q){ return '<option value="' + q + '"' + (String(q) === String(DB.q) ? " selected" : "") + '>' + q + '분기 (' + (q * 3 - 2) + '~' + q * 3 + '월)</option>'; }).join("") + '</select></label>' +
       '<label>사업부<select id="dOrg"><option value="">전체</option>' + orgList.map(function(o){ return '<option' + (o === DB.org ? " selected" : "") + '>' + esc(o) + '</option>'; }).join("") + '</select></label>' +
       '<span class="grow"></span><button class="btn sm" id="dXlsx">분석 자료 엑셀 (경영진 보고용)</button></div>' +
-      '<p class="hint" style="font-size:12px;margin:-4px 0 12px">「저장 이력」에서 그 달의 <b>최종</b>으로 지정한 버전(없으면 가장 최근 저장본) 기준 · 제외 건은 빼고 셉니다 · ' + esc(scopeTxt) + ' · 지각은 건수, 출퇴근 누락·미달·초과는 인원입니다.</p>' +
+      '<p class="hint" style="font-size:12px;margin:-4px 0 12px">「저장 이력」에서 그 달의 <b>최종</b>으로 지정한 버전(없으면 가장 최근 저장본) 기준 · 제외 건은 빼고 셉니다 · ' + esc(scopeTxt) + ' · 지각은 건수, 출퇴근 누락·미달·초과는 인원입니다 · 위 카드는 선택한 범위(' + esc(perTxt) + ') 기준' + (prvTxt ? ', 배지는 ' + prvTxt : '') + '입니다.</p>' +
       '<div class="kcs">' + card("late", "지각") + card("missing", "출퇴근 누락") + card("under", "의무근로시간 미달") + card("over", "최대근로시간 초과") + '</div>' +
       '<section class="panel"><div class="panel-head"><div><h2 style="font-size:15px">사업부별 통계</h2><div class="desc">' + esc(scopeTxt) + ' 기간 누적' + (latest ? ' · 전월 대비(맨 오른쪽 열)는 ' + ymL(latest) + ' vs ' + ymL(lpk) + ' 합계 기준' + (allByM[lpk] ? '' : ' (' + ymL(lpk) + ' 저장 결과 없음)') : '') + ' · 숫자를 누르면 명단이 열립니다.</div></div></div>' +
       (hasOrgData || !orgRows.length ? '<div class="scrollx">' + orgTbl + '</div>' : '<p class="hint">재직자 현황에 인원 현황을 올리거나 자동 필터링에서 인원 현황을 올리면 사업부별로 나눠 볼 수 있습니다.</p><div class="scrollx">' + orgTbl + '</div>') + '</section>' +
@@ -5250,7 +5256,7 @@
     $("#dXlsx").onclick = function(){ dashXlsx(months, orgOf, mKeys, mStat, qKeys, qStat, orgRows, per, scopeTxt); };
     function its(list, org, k){ return dItems(list, orgOf, org || DB.org).filter(function(it){ return it.kind === k; }); }
     $all("[data-kc]", host).forEach(function(el){ el.onclick = function(){ dDrill(el.dataset.kc, allMs, orgOf); }; });
-    $all("[data-nhk]", host).forEach(function(el){ el.onclick = function(){ if (!nhLatest) return; var kind = el.dataset.nhk; nhRoster(ymL(nhLatest) + " " + (kind === "night" ? "야간" : "휴(무)일") + " 근로", nhM[nhLatest][kind], kind); }; });
+    $all("[data-nhk]", host).forEach(function(el){ el.onclick = function(){ if (!nhAll.has) return; var kind = el.dataset.nhk; nhRoster(perTxt + " " + (kind === "night" ? "야간" : "휴(무)일") + " 근로", nhAll[kind], kind); }; });
     $all("[data-nh]", host).forEach(function(a){ a.onclick = function(){ var v = a.dataset.nh, i = v.lastIndexOf("|"), key = v.slice(0, i), kind = v.slice(i + 1), lab = kind === "night" ? "야간" : "휴(무)일", st, t;
       if (key === "all"){ st = nhAll; t = scopeTxt + " " + lab + " 근로 (기간 누적)"; } else if (key.slice(0, 2) === "m:"){ st = nhM[key.slice(2)]; t = ymL(key.slice(2)) + " " + lab + " 근로"; } else { st = nhSub(nhOrgs[key.slice(2)]); t = key.slice(2) + " · " + lab + " 근로 (" + scopeTxt + ")"; }
       if (st) nhRoster(t, st[kind], kind); }; });
