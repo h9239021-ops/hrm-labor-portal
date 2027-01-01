@@ -808,6 +808,7 @@
     if (showCal){ calRefresh(); }
     if (showFaq) renderFaq();
     if (can("home.laws", "read")) renderLawHome();
+    settleHomeAlert().catch(function(){});
     if (showChg){ renderChg(); loadChanges().then(function(){ if ($("#chgCard")){ renderChg(); if (showCal) renderCal(); } }); }
   }
 
@@ -1938,9 +1939,10 @@
   async function loadRecs(cat, menu){
     var key = cat + "." + menu;
     if (S.recs[key]) return S.recs[key];
-    var r = await sb.from("portal_records").select("*").eq("cat", cat).eq("menu", menu).order("created_at");
-    if (r.error) throw r.error;
-    S.recs[key] = r.data || []; return S.recs[key];
+    var out = [], from = 0;
+    while (true){ var r = await sb.from("portal_records").select("*").eq("cat", cat).eq("menu", menu).order("created_at").order("id").range(from, from + 999);
+      if (r.error) throw r.error; out = out.concat(r.data || []); if (!r.data || r.data.length < 1000) break; from += 1000; }
+    S.recs[key] = out; return S.recs[key];
   }
   var REC_DEF = {
     worktypes: { menu: "worktypes", list: "worktype", title: "근무형태 현황", noun: "근무형태",
@@ -3335,11 +3337,11 @@
   var annSub = "advance", advF = { y: "", org: "", ten: "", adj: "", q: "" }, setF = { y: "", m: "", org: "", q: "" };
   function annRecs(list){ return (S.recs["leave.annual"] || []).filter(function(x){ return x.data.list === list; }); }
   async function renderAnnual(c, sub){
-    var host = $("#cm"); annSub = ["advance", "settle", "calc"].indexOf(sub) >= 0 ? sub : "advance";
+    var host = $("#cm"); annSub = ["advance", "promo", "carry", "month", "settle", "calc"].indexOf(sub) >= 0 ? sub : "advance";
     try { await loadRecs("leave", "annual"); } catch(e){ host.innerHTML = '<div class="banner danger">불러오지 못했습니다: ' + esc(e.message) + '</div>'; return; }
     if (!$("#cm")) return;
-    var nav = '<nav class="subtabs">' + [["advance", "연차 선부여"], ["settle", "퇴직자 연차 정산"], ["calc", "＋ 정산 추가(계산)"], ["mail", "정산 메일 설정 ↗"]].map(function(t){ return '<a href="' + (t[0] === "mail" ? "#/automail/settle" : "#/c/leave/annual/" + t[0]) + '" title="' + (t[0] === "mail" ? "자동 메일 › 퇴직자 연차 정산 메일로 이동" : "") + '" class="' + (annSub === t[0] ? "on" : "") + '">' + t[1] + (t[0] === "advance" ? ' <span class="hint">' + annRecs("advance").length + '</span>' : t[0] === "settle" ? ' <span class="hint">' + annRecs("settle").length + '</span>' : '') + '</a>'; }).join("") + '</nav>';
-    if (annSub === "advance") drawAdvance(c, nav); else if (annSub === "settle") drawSettleList(c, nav); else drawSettleCalc(c, nav, null);
+    var nav = '<nav class="subtabs">' + [["advance", "연차 선부여"], ["promo", "연차 촉진 현황"], ["carry", "연차 이월 현황"], ["month", "이번 달 정산"], ["settle", "퇴직자 연차 정산"], ["calc", "＋ 정산 추가(계산)"], ["mail", "정산 메일 설정 ↗"]].map(function(t){ return '<a href="' + (t[0] === "mail" ? "#/automail/settle" : "#/c/leave/annual/" + t[0]) + '" title="' + (t[0] === "mail" ? "자동 메일 › 퇴직자 연차 정산 메일로 이동" : "") + '" class="' + (annSub === t[0] ? "on" : "") + '">' + t[1] + (t[0] === "advance" || t[0] === "promo" || t[0] === "carry" ? ' <span class="hint">' + annRecs(t[0]).length + '</span>' : t[0] === "settle" ? ' <span class="hint">' + annRecs("settle").length + '</span>' : '') + '</a>'; }).join("") + '</nav>';
+    if (annSub === "advance") drawAdvance(c, nav); else if (annSub === "promo") drawPromo(c, nav); else if (annSub === "carry") drawCarry(c, nav); else if (annSub === "month") drawSettleMonth(c, nav); else if (annSub === "settle") drawSettleList(c, nav); else drawSettleCalc(c, nav, null);
   }
   function advUsed(d){ var u = String(d.used == null ? "" : d.used).trim(); if (/^o$/i.test(u)) return +d.days || 0; if (/^x$/i.test(u) || !u) return 0; var n = parseFloat(u); return isNaN(n) ? 0 : n; }
   function drawAdvance(c, nav){
@@ -3370,6 +3372,235 @@
       var cols = [["org", "사업부"], ["team", "팀"], ["target", "이름"], ["tenure", "1년 미만/이상"], ["start", "사용 기한 시작"], ["end", "사용 기한 종료"], ["basis", "문서번호"], ["days", "선부여 개수"], ["used", "사용 여부"], ["adjusted", "조정 여부"], ["next_year", "다음 해 연차(선사용 반영)"], ["note", "특이사항"]];
       var ws = XLSX.utils.aoa_to_sheet([cols.map(function(x){ return x[1]; })].concat(list.map(function(x){ return cols.map(function(k){ var v = x.data[k[0]]; return v == null ? "" : v; }); })));
       var wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "연차 선부여"); XLSX.writeFile(wb, "연차선부여_" + todayStr() + ".xlsx"); };
+  }
+  /* ---------- 연차 촉진 현황 · 연차 이월 현황 (엑셀 업로드) ---------- */
+  var PROMO_ROUNDS = ["1년 이상", "1년 미만", "지정통보", "제외", "전체 현황", "기타"];
+  var CARRY_ST = ["확인 대기", "서약 완료", "이월 완료", "수당 정산"];
+  REC_DEF.promo = { menu: "annual", list: "promo", title: "연차 촉진 현황", noun: "촉진 대상",
+    fields: [["year", "연도", "number"], ["round", "구분", "select", PROMO_ROUNDS], ["org", "사업부", "text"], ["hq", "본부", "text"], ["office", "실", "text"], ["team", "팀", "text"], ["emp_id", "사번", "text"], ["target", "이름", "text"], ["position", "직책", "text"], ["join", "입사일", "date"],
+      ["gen", "발생 연차", "number"], ["used", "사용 연차", "number"], ["future", "미래 상신 연차", "number"], ["used_base", "기준일까지 사용", "number"], ["remain", "촉진·지정 대상(잔여)", "number"],
+      ["pledge", "서약서 발송", "text", "O / X"], ["plan_req", "사용계획서 요청", "text", "O / X"], ["plan_done", "사용계획서 작성", "text", "O / X"], ["submitted", "연차 상신", "text", "O / X"], ["proxy", "부재기안 대리상신", "text"], ["notice", "지정통보", "text", "O / X"], ["rate", "사용률(%)", "number"], ["note", "비고", "textarea"]],
+    gen: {} };
+  REC_DEF.carry = { menu: "annual", list: "carry", title: "연차 이월 현황", noun: "이월 대상",
+    fields: [["year", "연도(잔여 발생 연도)", "number"], ["base_date", "기준일", "date"], ["org", "사업부", "text"], ["hq", "본부", "text"], ["office", "실", "text"], ["team", "팀", "text"], ["emp_id", "사번", "text"], ["target", "이름", "text"], ["position", "직책", "text"], ["join", "입사일", "date"],
+      ["gen", "발생 연차", "number"], ["used", "사용 연차", "number"], ["remain", "잔여 연차", "number"], ["carry_days", "이월 일수", "number"], ["rate", "사용률(%)", "number"],
+      ["boss", "상위직책자", "text"], ["head_ok", "본부장 확인", "text"], ["pledge", "이월서약서 서명", "text", "O / X"], ["plan_done", "연차사용계획서 작성", "text", "O / X"], ["status", "처리 상태", "select", CARRY_ST], ["note", "비고", "textarea"]],
+    gen: {} };
+  var promoF = { y: "", r: "1년 이상", org: "", q: "", flt: "" }, carryF = { y: "", st: "", q: "" };
+  function annYes(v){ return /^(o|ㅇ|y|yes|완료|✔|✓|발송|작성|상신|서명|확인)/i.test(String(v == null ? "" : v).trim()); }
+  function annNum(v){ var n = parseFloat(v); return isNaN(n) ? 0 : n; }
+  function annCell(v, rate){
+    var s = String(v == null ? "" : v).replace(/\u3000/g, " ").trim(); if (!s || s === "-") return "";
+    var dm = s.match(/^(\d{4})[.\-\/]\s*(\d{1,2})[.\-\/]\s*(\d{1,2})\.?$/); if (dm) return dm[1] + "-" + pad(+dm[2]) + "-" + pad(+dm[3]);
+    if (/^ㅇ$/.test(s)) return "O";
+    var pm = s.match(/^(-?[\d,]*\.?\d+)\s*%$/); if (pm) return Math.round(parseFloat(pm[1].replace(/,/g, "")) * 10) / 10;
+    if (/^-?[\d,]*\.?\d+$/.test(s)){ var n = parseFloat(s.replace(/,/g, "")); if (rate && Math.abs(n) <= 1.5) return Math.round(n * 1000) / 10; return Math.round(n * 100) / 100; }
+    return s;
+  }
+  function annHdrMap(hdr){
+    var rules = [["_skip", /^(no\.?|번호)$/i], ["target", /^(이름|성명)$/], ["emp_id", /사번/], ["org", /^\**\s*사업부$/], ["hq", /^본부$/], ["office", /^실$/], ["team", /^(팀|부서|팀\/파트)$/], ["position", /^직책$/], ["join", /^입사일$/], ["kind", /^구분$/],
+      ["real_used", /\(진짜\)\s*사용/], ["real_remain", /\(진짜\)\s*잔여/], ["gen", /발생/], ["used_base", /까지\s*사용|미사용\s*연차/], ["used", /사용\s*연차|연차사용일/], ["future", /미래/],
+      ["carry_days", /이월\s*연차/], ["pay_days", /연차수당/], ["remain", /7월\s*촉진|지정통보\s*연차|잔여/], ["remain2", /촉진\s*연차/],
+      ["pledge", /서약서|이월동의서/], ["plan_req", /계획서.*요청/], ["plan_done", /계획서/], ["submitted", /상신\s*여부|상신여부/], ["proxy", /대리\s*상신/], ["notice", /^지정통보$|연차\s*지정\s*여부/], ["mailed", /메일\s*발송/],
+      ["rate", /사용률/], ["boss", /상위\s*직책자|^직책자$/], ["head_ok", /본부장/], ["deadline", /사용\s*기한/], ["note", /^비고$/]];
+    var map = [], used = {};
+    hdr.forEach(function(h, i){ h = String(h || "").replace(/["“”]/g, "").replace(/\s+/g, " ").trim(); map[i] = null; if (!h) return; if (/이메일|^메일$|개인\s*메일|주민/.test(h)) return;
+      for (var k = 0; k < rules.length; k++){ var f = rules[k][0]; if (!used[f] && rules[k][1].test(h)){ if (f !== "_skip"){ used[f] = 1; map[i] = f; } return; } }
+      map[i] = "x:" + h; });
+    return map;
+  }
+  function annSheetRows(aoa){
+    var hi = -1; for (var i = 0; i < Math.min(40, aoa.length); i++){ if (aoa[i].some(function(c){ return /^(이름|성명)$/.test(String(c).trim()); })){ hi = i; break; } }
+    if (hi < 0) return { hi: -1, rows: [] };
+    var map = annHdrMap(aoa[hi]), rows = [];
+    aoa.slice(hi + 1).forEach(function(r){ var o = {}, ex = {};
+      map.forEach(function(f, i){ if (!f) return; var v = annCell(r[i], f === "rate"); if (v === "" || (typeof v === "string" && /@/.test(v))) return; if (f.indexOf("x:") === 0) ex[f.slice(2)] = v; else o[f] = v; });
+      if (!o.target || typeof o.target !== "string" || /^(합계|소계|계)$/.test(o.target)) return;
+      if (o.remain == null && o.remain2 != null){ o.remain = o.remain2; } delete o.remain2;
+      if (Object.keys(ex).length) o.extra = ex; rows.push(o); });
+    return { hi: hi, head: aoa[hi], map: map, rows: rows };
+  }
+  function annGuessRound(name){ return /지정통보/.test(name) ? "지정통보" : /제외/.test(name) ? "제외" : /촉진\s*인원/.test(name) ? "전체 현황" : /미만|차이나는/.test(name) ? "1년 미만" : /이상|대상자/.test(name) ? "1년 이상" : "기타"; }
+  function annGuessYear(name){ var m = String(name).match(/(20\d\d|\d\d)\s*년/); return m ? (m[1].length === 2 ? 2000 + +m[1] : +m[1]) : new Date().getFullYear(); }
+  function annImport(kind, done){
+    if (!window.XLSX){ alert("엑셀 도구를 불러오지 못했습니다."); return; }
+    var m = showModal('<h3>' + (kind === "promo" ? "연차 촉진 현황" : "연차 이월 현황") + ' · 엑셀 올리기</h3><p class="hint" style="font-size:12.5px">「이름」 제목이 있는 줄을 자동으로 찾아 그 아래를 읽습니다. 같은 연도' + (kind === "promo" ? "·구분" : "") + '에 같은 사람(사번, 없으면 이름)이 있으면 새 값으로 고치고, 없으면 추가합니다. 시트에 없는 기존 기록은 지우지 않습니다. 메일 주소·주민번호 열은 저장하지 않습니다.</p>' +
+      '<input type="file" id="aiF" accept=".xlsx,.xls"><div id="aiB" style="margin-top:10px"></div><div class="modal-actions"><button class="btn" id="aiX">닫기</button><button class="btn primary" id="aiS" disabled>저장</button></div>', "wide");
+    $("#aiX", m).onclick = function(){ m.remove(); };
+    var sheets = [];
+    $("#aiF", m).onchange = async function(e){ var f = e.target.files[0]; if (!f) return; var wb;
+      try { wb = XLSX.read(await f.arrayBuffer(), { type: "array", cellDates: false }); } catch(err){ $("#aiB", m).innerHTML = '<div class="banner danger">파일을 읽지 못했습니다: ' + esc(err.message) + '</div>'; return; }
+      sheets = wb.SheetNames.map(function(n){ var aoa = XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, defval: "", raw: false, dateNF: "yyyy-mm-dd" }), p = annSheetRows(aoa);
+        var isCarry = /이월|잔여연차/.test(n);
+        return { name: n, p: p, use: false, year: annGuessYear(n), round: annGuessRound(n), hidden: wb.Workbook && wb.Workbook.Sheets && (wb.Workbook.Sheets[wb.SheetNames.indexOf(n)] || {}).Hidden, fit: kind === "carry" ? isCarry : !isCarry && /촉진|지정통보|제외/.test(n) }; }).filter(function(s){ return s.p.rows.length; });
+      if (!sheets.length){ $("#aiB", m).innerHTML = '<div class="banner danger">「이름」 제목이 있는 시트를 찾지 못했습니다.</div>'; return; }
+      sheets.forEach(function(s){ s.use = s.fit && !s.hidden; }); draw(); };
+    function draw(){
+      $("#aiB", m).innerHTML = '<div class="tbl-box"><table class="rec compact" style="min-width:0"><thead><tr><th>올리기</th><th>시트</th><th>인원</th><th>연도</th>' + (kind === "promo" ? '<th>구분</th>' : '<th>기준일</th>') + '<th>읽은 열</th></tr></thead><tbody>' +
+        sheets.map(function(s, i){ var cols = s.p.map.filter(function(f){ return f && f.indexOf("x:") !== 0; }).map(function(f){ var d = REC_DEF[kind].fields.filter(function(x){ return x[0] === f; })[0]; return d ? d[1] : f; });
+          return '<tr><td><input type="checkbox" data-u="' + i + '"' + (s.use ? " checked" : "") + '></td><td><b>' + esc(s.name) + '</b>' + (s.hidden ? ' <span class="hint">(숨김)</span>' : '') + '</td><td>' + s.p.rows.length + '명</td><td><input type="number" data-y="' + i + '" value="' + s.year + '" style="width:76px"></td>' +
+            (kind === "promo" ? '<td><select data-r="' + i + '">' + PROMO_ROUNDS.map(function(r){ return '<option' + (r === s.round ? " selected" : "") + '>' + r + '</option>'; }).join("") + '</select></td>' : '<td><input type="date" data-b="' + i + '" value="' + esc(s.base || "") + '"></td>') +
+            '<td class="hint" style="font-size:11.5px;max-width:320px">' + esc(cols.join(" · ")) + '</td></tr>'; }).join("") + '</tbody></table></div><p class="hint" id="aiN" style="font-size:12.5px"></p>';
+      $all("[data-u]", m).forEach(function(cb){ cb.onchange = function(){ sheets[+cb.dataset.u].use = cb.checked; cnt(); }; });
+      $all("[data-y]", m).forEach(function(el){ el.onchange = function(){ sheets[+el.dataset.y].year = +el.value; cnt(); }; });
+      $all("[data-r]", m).forEach(function(el){ el.onchange = function(){ sheets[+el.dataset.r].round = el.value; cnt(); }; });
+      $all("[data-b]", m).forEach(function(el){ el.onchange = function(){ sheets[+el.dataset.b].base = el.value; }; });
+      cnt();
+    }
+    function keyOf(d){ return [d.list, d.year, kind === "promo" ? d.round : "", d.emp_id ? "#" + d.emp_id : String(d.target).replace(/\s/g, "")].join("|"); }
+    function plan(){ var ex = {}; annRecs(kind).forEach(function(x){ ex[keyOf(x.data)] = x; }); var ins = [], upd = [], seen = {};
+      sheets.forEach(function(s){ if (!s.use) return; s.p.rows.forEach(function(o){ var d = Object.assign({ list: kind, year: s.year, source: "엑셀 · " + s.name }, o);
+        if (kind === "promo") d.round = s.round; else { if (s.base) d.base_date = s.base; if (d.remain != null && d.carry_days == null && /이월대상/.test(s.name)) d.carry_days = d.remain; d.status = /완료/.test(s.name) ? "이월 완료" : annYes(d.pledge) ? "서약 완료" : "확인 대기"; }
+        if (d.rate == null && d.gen) d.rate = Math.round(annNum(d.used) / annNum(d.gen) * 1000) / 10;
+        var k = keyOf(d); if (seen[k]) return; seen[k] = 1; var x = ex[k]; if (x){ var nd = Object.assign({}, x.data, d); if (kind === "carry" && x.data.status) nd.status = x.data.status; upd.push({ x: x, d: nd }); } else ins.push(d); }); });
+      return { ins: ins, upd: upd }; }
+    function cnt(){ var p = plan(); $("#aiN", m).innerHTML = '새로 추가 <b>' + p.ins.length + '명</b> · 기존 기록 갱신 <b>' + p.upd.length + '명</b>'; $("#aiS", m).disabled = !(p.ins.length + p.upd.length); }
+    $("#aiS", m).onclick = async function(){ var p = plan(), b = $("#aiS", m); b.disabled = true; b.textContent = "저장 중…";
+      try {
+        for (var i = 0; i < p.ins.length; i += 300){ var r = await sb.from("portal_records").insert(p.ins.slice(i, i + 300).map(function(d){ return { cat: "leave", menu: "annual", data: d, updated_by: me.email }; })).select("*"); if (r.error) throw r.error; S.recs["leave.annual"] = S.recs["leave.annual"].concat(r.data); }
+        var now = new Date().toISOString();
+        for (var j = 0; j < p.upd.length; j++){ var u = p.upd[j], r2x = await sb.from("portal_records").update({ data: u.d, updated_by: me.email, updated_at: now }).eq("id", u.x.id).select("*"); if (r2x.error) throw r2x.error; if (r2x.data && r2x.data[0]) Object.assign(u.x, r2x.data[0]); }
+        logChange("leave.annual", "add", (kind === "promo" ? "연차 촉진 현황" : "연차 이월 현황") + " 엑셀 반영 · 추가 " + p.ins.length + " · 갱신 " + p.upd.length, {}, {});
+        m.remove(); toast("추가 " + p.ins.length + "명 · 갱신 " + p.upd.length + "명 반영했습니다."); done();
+      } catch(err){ alert("저장하지 못했습니다: " + (err.message || err)); b.disabled = false; b.textContent = "저장"; } };
+  }
+  function annOpt(l, cur, first){ return (first != null ? '<option value="">' + first + '</option>' : '') + l.map(function(v){ var k = Array.isArray(v) ? v[0] : v, lb = Array.isArray(v) ? v[1] : v; return '<option value="' + esc(k) + '"' + (String(k) === String(cur) ? " selected" : "") + '>' + esc(lb) + '</option>'; }).join(""); }
+  function annYN(v){ if (v == null || v === "") return '<span class="hint">-</span>'; return annYes(v) ? '<span class="badge good">' + esc(/^(o|ㅇ)$/i.test(String(v)) ? "O" : v) + '</span>' : /^x$/i.test(String(v)) ? '<span class="badge warn">X</span>' : esc(v); }
+  function drawPromo(c, nav){
+    var host = $("#cm"), all = annRecs("promo"), f = promoF, w = can("leave.annual", "write");
+    var years = ovUniq(all.map(function(x){ return String(x.data.year || ""); })).reverse(); if (!f.y && years.length) f.y = years[0];
+    var inY = all.filter(function(x){ return String(x.data.year) === String(f.y); }), rounds = PROMO_ROUNDS.filter(function(r){ return inY.some(function(x){ return x.data.round === r; }); });
+    if (rounds.length && rounds.indexOf(f.r) < 0) f.r = rounds[0];
+    var inR = inY.filter(function(x){ return x.data.round === f.r; }), orgs = ovUniq(inR.map(function(x){ return x.data.org || ""; }));
+    var FL = [["pledge", "서약서 미발송"], ["plan_done", "계획서 미작성"], ["submitted", "연차 미상신"], ["notice", "지정통보 안 됨"], ["left", "잔여 있음"]];
+    var list = inR.filter(function(x){ var d = x.data; return (!f.org || d.org === f.org) && (!f.q || [d.target, d.team, d.hq, d.office, d.emp_id, d.note].join(" ").indexOf(f.q) >= 0) &&
+      (!f.flt || (f.flt === "left" ? annNum(d.remain) > 0 : !annYes(d[f.flt]))); })
+      .sort(function(a, b){ return String(a.data.org || "").localeCompare(String(b.data.org || "")) || String(a.data.team || "").localeCompare(String(b.data.team || "")) || String(a.data.target).localeCompare(String(b.data.target)); });
+    var COLS = [["org", "사업부"], ["team", "팀"], ["target", "이름"], ["position", "직책"], ["join", "입사일"], ["kind", "구분"], ["gen", "발생"], ["used", "사용"], ["future", "미래 상신"], ["used_base", "기준일까지 사용"], ["remain", "촉진·지정 대상"], ["real_remain", "실제 잔여"], ["pledge", "서약서"], ["plan_req", "계획서 요청"], ["plan_done", "계획서 작성"], ["submitted", "연차 상신"], ["proxy", "대리상신"], ["notice", "지정통보"], ["rate", "사용률"], ["note", "비고"]];
+    var cols = COLS.filter(function(k){ return ["org", "team", "target"].indexOf(k[0]) >= 0 || inR.some(function(x){ var v = x.data[k[0]]; return v != null && v !== ""; }); });
+    var YN = ["pledge", "plan_req", "plan_done", "submitted", "notice"], ynCols = YN.filter(function(k){ return cols.some(function(c2){ return c2[0] === k; }); });
+    var gen = r2(list.reduce(function(s, x){ return s + annNum(x.data.gen); }, 0)), used = r2(list.reduce(function(s, x){ return s + annNum(x.data.used); }, 0)), left = list.filter(function(x){ return annNum(x.data.remain) > 0; }).length;
+    var byOrg = {}; list.forEach(function(x){ var o = x.data.org || "-", v = byOrg[o] = byOrg[o] || { n: 0, g: 0, u: 0 }; v.n++; v.g += annNum(x.data.gen); v.u += annNum(x.data.used); ynCols.forEach(function(k){ v[k] = (v[k] || 0) + (annYes(x.data[k]) ? 1 : 0); }); });
+    var LB = { pledge: "서약서", plan_req: "계획서 요청", plan_done: "계획서 작성", submitted: "연차 상신", notice: "지정통보" };
+    host.innerHTML = nav + '<div class="hint" style="font-size:12.5px;margin:-4px 0 12px">연도·구분별 연차 사용 촉진 진행 현황입니다. 「엑셀 올리기」로 촉진 시트를 그대로 올리면 같은 사람은 갱신하고 새 사람은 추가합니다. 행을 누르면 고칠 수 있습니다.</div>' +
+      '<div class="rec-tools"><select id="pY">' + (years.length ? annOpt(years, f.y) : '<option value="">연도 없음</option>') + '</select>' + rounds.map(function(r){ return '<button class="chip-btn' + (r === f.r ? " on" : "") + '" data-rd="' + esc(r) + '">' + esc(r) + ' <span class="hint">' + inY.filter(function(x){ return x.data.round === r; }).length + '</span></button>'; }).join("") +
+        '<span class="grow"></span><button class="btn sm" id="pXls">⬇ 엑셀 다운로드</button>' + (w ? '<button class="btn sm" id="pUp">⬆ 엑셀 올리기</button><button class="btn sm primary" id="pAdd">+ 추가</button>' : '') + '</div>' +
+      (all.length ? '<div class="kpis" style="grid-template-columns:repeat(4,minmax(0,1fr));margin:10px 0 12px">' + [["대상 인원", list.length + "<small>명</small>", f.r + " · 필터 결과"], ["발생 · 사용", gen + " / " + used + "<small>일</small>", "사용률 " + (gen ? Math.round(used / gen * 1000) / 10 : 0) + "%"], ["잔여(촉진·지정 대상) 있음", left + "<small>명</small>", ""], [ynCols.length ? LB[ynCols[ynCols.length - 1]] + " 완료" : "진행 항목", ynCols.length ? list.filter(function(x){ return annYes(x.data[ynCols[ynCols.length - 1]]); }).length + "<small>명</small>" : "-", ynCols.length ? pc(list.filter(function(x){ return annYes(x.data[ynCols[ynCols.length - 1]]); }).length, list.length) + "%" : ""]].map(function(k){ return '<div class="kpi"><div class="k">' + k[0] + '</div><div class="v">' + k[1] + '</div><div class="s">' + k[2] + '</div></div>'; }).join("") + '</div>' +
+        (Object.keys(byOrg).length > 1 ? '<div class="tbl-box" style="margin-bottom:12px"><table class="rec compact" style="min-width:0"><thead><tr><th>사업부</th><th>인원</th><th>사용률</th>' + ynCols.map(function(k){ return '<th>' + LB[k] + '</th>'; }).join("") + '</tr></thead><tbody>' +
+          Object.keys(byOrg).sort().map(function(o){ var v = byOrg[o]; return '<tr><td><b>' + esc(o) + '</b></td><td>' + v.n + '명</td><td>' + (v.g ? Math.round(v.u / v.g * 1000) / 10 : 0) + '%</td>' + ynCols.map(function(k){ var p2 = pc(v[k], v.n); return '<td>' + v[k] + '명 <span class="hint">(' + p2 + '%)</span></td>'; }).join("") + '</tr>'; }).join("") + '</tbody></table></div>' : '') : '') +
+      '<div class="rec-tools"><select id="pOrg">' + annOpt(orgs, f.org, "전체 사업부") + '</select><select id="pFl">' + annOpt(FL.filter(function(x){ return x[0] === "left" || ynCols.indexOf(x[0]) >= 0; }), f.flt, "전체 진행 상태") + '</select><input type="search" id="pQ" placeholder="이름·팀·사번 검색" value="' + esc(f.q) + '"></div>' +
+      '<div class="tbl-box"><table class="rec compact"><thead><tr>' + cols.map(function(k){ return '<th>' + k[1] + '</th>'; }).join("") + '</tr></thead><tbody>' +
+      (list.length ? list.map(function(x){ var d = x.data; return '<tr class="clk" data-pid="' + x.id + '" tabindex="0">' + cols.map(function(k){ var v = d[k[0]];
+          if (YN.indexOf(k[0]) >= 0) return '<td>' + annYN(v) + '</td>'; if (k[0] === "target") return '<td><b>' + esc(v) + '</b></td>'; if (k[0] === "rate") return '<td>' + (v === "" || v == null ? "" : esc(v) + "%") + '</td>';
+          if (k[0] === "remain") return '<td>' + (annNum(v) > 0 ? '<b style="color:var(--accent-700)">' + esc(v) + '</b>' : esc(v == null ? "" : v)) + '</td>'; if (k[0] === "note") return '<td style="max-width:220px">' + esc(v) + '</td>';
+          return '<td>' + esc(v == null ? "" : v) + '</td>'; }).join("") + '</tr>'; }).join("")
+        : '<tr><td colspan="' + cols.length + '" class="hint" style="padding:18px">' + (all.length ? "해당하는 기록이 없습니다." : "아직 촉진 현황이 없습니다. 「⬆ 엑셀 올리기」로 촉진 시트를 올려 주세요.") + '</td></tr>') + '</tbody></table></div>';
+    function re(){ drawPromo(c, nav); }
+    $("#pY").onchange = function(e){ f.y = e.target.value; f.org = ""; re(); }; $all("[data-rd]", host).forEach(function(b){ b.onclick = function(){ f.r = b.dataset.rd; f.org = ""; f.flt = ""; re(); }; });
+    $("#pOrg").onchange = function(e){ f.org = e.target.value; re(); }; $("#pFl").onchange = function(e){ f.flt = e.target.value; re(); }; $("#pQ").addEventListener("change", function(e){ f.q = e.target.value; re(); });
+    $all("tr[data-pid]", host).forEach(function(tr){ tr.onclick = function(){ if (!w) return; openRecord(c, "promo", all.filter(function(x){ return x.id === tr.dataset.pid; })[0], re); }; });
+    if ($("#pAdd")) $("#pAdd").onclick = function(){ openRecord(c, "promo", null, re, { year: +f.y || new Date().getFullYear(), round: f.r }); };
+    if ($("#pUp")) $("#pUp").onclick = function(){ annImport("promo", re); };
+    $("#pXls").onclick = function(){ if (!window.XLSX){ alert("엑셀 도구를 불러오지 못했습니다."); return; }
+      var ws = XLSX.utils.aoa_to_sheet([cols.map(function(k){ return k[1]; })].concat(list.map(function(x){ return cols.map(function(k){ var v = x.data[k[0]]; return v == null ? "" : v; }); })));
+      var wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "연차 촉진"); XLSX.writeFile(wb, "연차촉진현황_" + f.y + "_" + f.r + "_" + todayStr() + ".xlsx"); };
+  }
+  function drawCarry(c, nav){
+    var host = $("#cm"), all = annRecs("carry"), f = carryF, w = can("leave.annual", "write");
+    var years = ovUniq(all.map(function(x){ return String(x.data.year || ""); })).reverse(); if (!f.y && years.length) f.y = years[0];
+    var inY = all.filter(function(x){ return String(x.data.year) === String(f.y); });
+    var list = inY.filter(function(x){ var d = x.data; return (!f.st || (d.status || "확인 대기") === f.st) && (!f.q || [d.target, d.team, d.org, d.boss, d.note].join(" ").indexOf(f.q) >= 0); })
+      .sort(function(a, b){ return String(a.data.org || "").localeCompare(String(b.data.org || "")) || String(a.data.target).localeCompare(String(b.data.target)); });
+    var stN = {}; inY.forEach(function(x){ var s = x.data.status || "확인 대기"; stN[s] = (stN[s] || 0) + 1; });
+    var tot = r2(inY.reduce(function(s, x){ return s + annNum(x.data.carry_days != null && x.data.carry_days !== "" ? x.data.carry_days : x.data.remain); }, 0)), base = inY.map(function(x){ return x.data.base_date; }).filter(Boolean).sort().pop();
+    host.innerHTML = nav + '<div class="hint" style="font-size:12.5px;margin:-4px 0 12px">연말 잔여 연차를 다음 해로 이월하는 대상자와 처리 상태(확인 대기 → 서약 완료 → 이월 완료)입니다. 상태는 표에서 바로 바꿀 수 있고, 행을 누르면 나머지 항목을 고칠 수 있습니다.</div>' +
+      '<div class="rec-tools"><select id="cY">' + (years.length ? annOpt(years.map(function(y){ return [y, y + "년 잔여 → " + (+y + 1) + "년 이월"]; }), f.y) : '<option value="">연도 없음</option>') + '</select><select id="cSt">' + annOpt(CARRY_ST, f.st, "전체 상태") + '</select><input type="search" id="cQ" placeholder="이름·팀·상위직책자 검색" value="' + esc(f.q) + '">' +
+        '<span class="grow"></span><button class="btn sm" id="cXls">⬇ 엑셀 다운로드</button>' + (w ? '<button class="btn sm" id="cUp">⬆ 엑셀 올리기</button><button class="btn sm primary" id="cAdd">+ 추가</button>' : '') + '</div>' +
+      (all.length ? '<div class="kpis" style="grid-template-columns:repeat(4,minmax(0,1fr));margin:10px 0 12px">' + [["이월 대상", inY.length + "<small>명</small>", base ? "기준일 " + base : ""], ["이월 일수 합계", tot + "<small>일</small>", ""], ["서약·이월 완료", ((stN["서약 완료"] || 0) + (stN["이월 완료"] || 0)) + "<small>명</small>", "이월 완료 " + (stN["이월 완료"] || 0) + "명"], ["확인 대기", (stN["확인 대기"] || 0) + "<small>명</small>", ""]].map(function(k){ return '<div class="kpi"><div class="k">' + k[0] + '</div><div class="v">' + k[1] + '</div><div class="s">' + k[2] + '</div></div>'; }).join("") + '</div>' : '') +
+      '<div class="tbl-box"><table class="rec compact"><thead><tr><th>사업부</th><th>팀</th><th>이름</th><th>직책</th><th>입사일</th><th>발생</th><th>사용</th><th>잔여</th><th>이월 일수</th><th>사용률</th><th>상위직책자</th><th>본부장 확인</th><th>이월서약서</th><th>상태</th><th>비고</th></tr></thead><tbody>' +
+      (list.length ? list.map(function(x){ var d = x.data; return '<tr class="clk" data-cid="' + x.id + '" tabindex="0"><td>' + esc(d.org) + '</td><td>' + esc(d.team) + '</td><td><b>' + esc(d.target) + '</b></td><td>' + esc(d.position) + '</td><td>' + esc(d.join) + '</td><td>' + esc(d.gen) + '</td><td>' + esc(d.used) + '</td><td>' + esc(d.remain) + '</td><td><b>' + esc(d.carry_days == null ? "" : d.carry_days) + '</b></td><td>' + (d.rate == null || d.rate === "" ? "" : esc(d.rate) + "%") + '</td><td>' + esc(d.boss) + '</td><td>' + esc(d.head_ok) + '</td><td>' + annYN(d.pledge) + '</td>' +
+        '<td>' + (w ? '<select data-cst="' + x.id + '" onclick="event.stopPropagation()">' + annOpt(CARRY_ST, d.status || "확인 대기") + '</select>' : esc(d.status || "확인 대기")) + '</td><td style="max-width:240px">' + esc(d.note) + '</td></tr>'; }).join("")
+        : '<tr><td colspan="15" class="hint" style="padding:18px">' + (all.length ? "해당하는 기록이 없습니다." : "아직 이월 현황이 없습니다. 「⬆ 엑셀 올리기」로 이월대상자 시트를 올려 주세요.") + '</td></tr>') + '</tbody></table></div>';
+    function re(){ drawCarry(c, nav); }
+    $("#cY").onchange = function(e){ f.y = e.target.value; re(); }; $("#cSt").onchange = function(e){ f.st = e.target.value; re(); }; $("#cQ").addEventListener("change", function(e){ f.q = e.target.value; re(); });
+    $all("select[data-cst]", host).forEach(function(s){ s.onchange = async function(){ var x = all.filter(function(y){ return y.id === s.dataset.cst; })[0], nd = Object.assign({}, x.data, { status: s.value }), b4 = x.data;
+      var r = await sb.from("portal_records").update({ data: nd, updated_by: me.email, updated_at: new Date().toISOString() }).eq("id", x.id).select("*"); if (r.error || !r.data || !r.data.length){ alert("저장하지 못했습니다: " + errMsg(r)); re(); return; }
+      Object.assign(x, r.data[0]); logChange("leave.annual", "edit", "연차 이월 현황 · " + nd.target + " · " + s.value, b4, nd); toast(nd.target + " · " + s.value); re(); }; });
+    $all("tr[data-cid]", host).forEach(function(tr){ tr.onclick = function(){ if (!w) return; openRecord(c, "carry", all.filter(function(x){ return x.id === tr.dataset.cid; })[0], re); }; });
+    if ($("#cAdd")) $("#cAdd").onclick = function(){ openRecord(c, "carry", null, re, { year: +f.y || new Date().getFullYear() - 1, status: "확인 대기" }); };
+    if ($("#cUp")) $("#cUp").onclick = function(){ annImport("carry", re); };
+    $("#cXls").onclick = function(){ if (!window.XLSX){ alert("엑셀 도구를 불러오지 못했습니다."); return; }
+      var cols = REC_DEF.carry.fields.filter(function(k){ return k[0] !== "hq" && k[0] !== "office"; });
+      var ws = XLSX.utils.aoa_to_sheet([cols.map(function(k){ return k[1]; })].concat(list.map(function(x){ return cols.map(function(k){ var v = x.data[k[0]]; return v == null ? "" : v; }); })));
+      var wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "연차 이월"); XLSX.writeFile(wb, "연차이월현황_" + f.y + "_" + todayStr() + ".xlsx"); };
+  }
+
+  /* ---------- 이번 달 정산: 인원 현황 퇴직자 자동 계산 → 확정 → 메일 ---------- */
+  var monthYm = null;
+  function settleMonthRows(ym){
+    var recs = annRecs("settle").filter(function(x){ return String(x.data.retire || "").slice(0, 7) === ym; }), out = [], usedRec = {};
+    var nk = function(s){ return String(s || "").replace(/\s/g, ""); };
+    staffRecs().filter(function(s){ return String(s.data.last_day || "").slice(0, 7) === ym && (s.data.inactive || s.data.status === "퇴직" || s.data.last_day); }).forEach(function(s){
+      var sd = s.data, x = recs.filter(function(r){ return !usedRec[r.id] && ((sd.emp_id && r.data.emp_id === sd.emp_id) || nk(r.data.target) === nk(sd.target)); })[0];
+      if (x) usedRec[x.id] = 1; out.push({ s: s, x: x }); });
+    recs.forEach(function(r){ if (!usedRec[r.id]) out.push({ s: null, x: r }); });
+    return out.sort(function(a, b){ var ra = a.x ? a.x.data.retire : a.s.data.last_day, rb = b.x ? b.x.data.retire : b.s.data.last_day; return String(ra).localeCompare(String(rb)); });
+  }
+  function settleUnconfirmed(ym){ return settleMonthRows(ym).filter(function(o){ return !o.x || !o.x.data.confirmed; }); }
+  async function drawSettleMonth(c, nav){
+    var host = $("#cm"), w = can("leave.annual", "write"), ym = monthYm || todayStr().slice(0, 7);
+    host.innerHTML = nav + '<p class="hint">인원 현황을 불러오는 중…</p>'; await loadStaff(); if (!$("#cm")) return;
+    var sd = settleSendDate(ym), rows = settleMonthRows(ym), conf = rows.filter(function(o){ return o.x && o.x.data.confirmed; }), months = [];
+    for (var i = -3; i <= 2; i++){ var dm = new Date(+todayStr().slice(0, 4), +todayStr().slice(5, 7) - 1 + i, 1); months.push(ymd(dm).slice(0, 7)); }
+    function inp(k, v, dis){ return '<input type="number" step="0.25" data-k="' + k + '" value="' + esc(v == null ? "" : v) + '" style="width:70px"' + (dis ? " disabled" : "") + '>'; }
+    host.innerHTML = nav + '<div class="hint" style="font-size:12.5px;margin:-4px 0 12px">인원 현황에 마지막 근로일이 이 달로 들어온 퇴직자를 자동으로 불러와 정산을 계산합니다. 사용 연차·이월·잔여 보상휴가를 넣고 <b>[저장·계산]</b> → 확인 후 <b>[확정]</b>을 누르세요. <b>확정한 사람만</b> ' + md(sd.send) + '(급여일 ' + md(sd.pay) + '의 영업일 5일 전) 정산 메일에 들어갑니다. 확정하면 수정이 잠기고, 고치려면 [확정 취소]를 누릅니다.</div>' +
+      '<div class="rec-tools"><select id="smM">' + annOpt(months.map(function(m2){ return [m2, m2.replace("-", "년 ") + "월 퇴직"]; }), ym) + '</select><span class="grow"></span>' + (conf.length ? '<button class="btn sm primary" id="smMail">확정 ' + conf.length + '명 메일 보내기 ›</button>' : '') + '</div>' +
+      '<div class="kpis" style="grid-template-columns:repeat(4,minmax(0,1fr));margin:10px 0 12px">' + [["이 달 퇴직자", rows.length + "<small>명</small>", "인원 현황 + 정산 기록"], ["확정", conf.length + "<small>명</small>", conf.length ? "지급 " + r2(conf.reduce(function(s, o){ return s + annNum((o.x.data.result || {}).final); }, 0)) + "일" : ""], ["미확정", (rows.length - conf.length) + "<small>명</small>", rows.length - conf.length ? "메일에 안 들어감" : "모두 확정"], ["메일 발송 예정", md(sd.send), "급여일 " + md(sd.pay)]].map(function(k){ return '<div class="kpi"><div class="k">' + k[0] + '</div><div class="v"' + (k[0] === "메일 발송 예정" ? ' style="font-size:22px"' : '') + '>' + k[1] + '</div><div class="s">' + k[2] + '</div></div>'; }).join("") + '</div>' +
+      '<div class="tbl-box"><table class="rec compact"><thead><tr><th>퇴사일</th><th>이름</th><th>소속</th><th>입사일</th><th>입사일 기준</th><th>회계연도 기준</th><th>퇴직연도 발생</th><th>사용 연차</th><th>이월·기타</th><th>잔여 보상휴가</th><th>연차 정산</th><th>보상휴가</th><th>최종 지급</th><th>상태</th><th></th></tr></thead><tbody>' +
+      (rows.length ? rows.map(function(o, i){ var d = o.x ? o.x.data : {}, s = o.s ? o.s.data : {}, R = d.result || null, cf = !!d.confirmed, nm = d.target || s.target, jn = d.join || s.join, rt = d.retire || s.last_day;
+        var annPart = R ? r2(annNum(R.final) - annNum(R.comp)) : null;
+        var st = cf ? '<span class="badge good" title="' + esc(d.confirmed.by + " · " + d.confirmed.at) + '">확정</span>' + (d.mail && d.mail.month === ym ? ' ' + mailBadge(d) : '') : R ? '<span class="badge warn">확정 전</span>' : '<span class="badge neutral">계산 전</span>';
+        return '<tr data-i="' + i + '"><td>' + esc(rt) + '</td><td><b>' + esc(nm) + '</b>' + (!o.s ? ' <span class="hint" title="인원 현황에 이 달 퇴직으로 없는 정산 기록">(수기)</span>' : '') + '</td><td>' + esc([d.org || s.org, d.team || s.team].filter(Boolean).join(" ")) + '</td><td>' + esc(jn) + '</td>' +
+          '<td>' + (R ? R.hTotal + '일' : '') + '</td><td>' + (R ? R.fTotal + '일' : '') + '</td><td>' + (R ? r2(annNum(R.curF) + annNum(R.curM)) + '일' : '') + '</td>' +
+          '<td>' + inp("used", d.used, cf || !w) + '</td><td>' + inp("carry", d.carry, cf || !w) + '</td><td>' + inp("comp", d.comp, cf || !w) + (d.comp_source === "daou" ? '<small class="hint" style="display:block;font-size:11px">다우오피스</small>' : '') + '</td>' +
+          '<td>' + (R ? annPart + '일' : '') + '</td><td>' + (R ? annNum(R.comp) + '일' : '') + '</td><td><b' + (R && +R.final < 0 ? ' style="color:var(--danger-700)"' : '') + '>' + (R ? R.final + '일' : '') + '</b></td><td>' + st + '</td>' +
+          '<td style="white-space:nowrap">' + (w ? (cf ? '<button class="btn sm ghost" data-act="unconf">확정 취소</button>' : '<button class="btn sm" data-act="save">저장·계산</button>' + (R ? ' <button class="btn sm primary" data-act="conf">확정</button>' : '')) : '') + (o.x ? ' <button class="btn sm ghost" data-act="open" title="계산 내역·출근율 제외 기간 등 상세">상세</button>' : '') + '</td></tr>'; }).join("")
+        : '<tr><td colspan="15" class="hint" style="padding:18px">이 달 퇴직자가 없습니다. 인원 현황에 마지막 근로일이 들어오면 여기에 자동으로 나타납니다. 수기로 추가하려면 「＋ 정산 추가(계산)」를 쓰세요.</td></tr>') + '</tbody></table></div>' +
+      '<p class="hint" style="font-size:12px;margin-top:8px">연차 정산 = 입사일·회계연도 차이 + 퇴직연도 발생 − 사용 + 이월·기타. 보상휴가는 따로 보여 주고 최종 지급에 더합니다. 무급휴직·결근 기간이나 회계연도 시작 월이 다른 경우는 [상세]에서 넣으세요.</p>';
+    $("#smM").onchange = function(e){ monthYm = e.target.value; drawSettleMonth(c, nav); };
+    if ($("#smMail")) $("#smMail").onclick = function(){ mailMonth = ym; location.hash = "#/automail/settle"; };
+    $all("tr[data-i] [data-act]", host).forEach(function(b){ b.onclick = async function(){ var tr = b.closest("tr"), o = rows[+tr.dataset.i], act = b.dataset.act;
+      if (act === "open"){ annEditId = o.x.id; location.hash = "#/c/leave/annual/calc"; return; }
+      var x = o.x, d = x ? Object.assign({}, x.data) : { list: "settle", fy_month: 1, comp_source: "manual" }, s = o.s ? o.s.data : {}, now = new Date().toISOString(), b4 = x ? x.data : {};
+      if (act === "save"){
+        ["target", "emp_id", "org", "team", "join"].forEach(function(k){ if (d[k] == null || d[k] === "") { var v = k === "join" ? s.join : s[k]; if (v) d[k] = v; } }); if (!d.retire && s.last_day) d.retire = s.last_day;
+        if (!d.join || !d.retire){ alert("입사일 또는 퇴사일이 없습니다. 인원 현황을 확인하거나 [상세]에서 넣으세요."); return; }
+        $all("input[data-k]", tr).forEach(function(el){ var v = el.value.trim(); d[el.dataset.k] = v === "" ? "" : +v; });
+        var R = annualCalc({ join: d.join, retire: d.retire, fyMonth: d.fy_month, used: d.used, carry: d.carry, comp: d.comp, firstYearUsed: d.first_year_used, unpaid: d.unpaid, absent: d.absent });
+        if (!R){ alert("계산할 수 없습니다. 입사일·퇴사일을 확인하세요."); return; }
+        d.result = { era: R.era, mon: R.mon, hTotal: R.hTotal, fTotal: R.fTotal, diff: R.diff, diffPay: R.diffPay, curF: R.curF, curM: R.curM, used: R.used, carry: R.carry, comp: R.comp, final: R.final, fyStart: R.fyStart, events: R.events, notes: R.notes, at: todayStr() };
+      } else if (act === "conf"){
+        if (d.comp === "" || d.comp == null){ if (!confirm(d.target + " 님 잔여 보상휴가가 비어 있습니다. 보상휴가 0일로 확정할까요?")) return; d.comp = 0; var R2 = annualCalc({ join: d.join, retire: d.retire, fyMonth: d.fy_month, used: d.used, carry: d.carry, comp: 0, firstYearUsed: d.first_year_used, unpaid: d.unpaid, absent: d.absent }); if (R2) d.result = Object.assign({}, d.result, { comp: 0, final: R2.final }); }
+        if (!confirm(d.target + " 님 정산을 확정할까요?\n최종 지급 " + (d.result || {}).final + "일 (연차 " + r2(annNum((d.result || {}).final) - annNum(d.comp)) + "일 + 보상휴가 " + annNum(d.comp) + "일)\n\n확정하면 수정이 잠기고 이 달 정산 메일에 들어갑니다.")) return;
+        d.confirmed = { at: now.slice(0, 16).replace("T", " "), by: me.name || me.email };
+      } else if (act === "unconf"){
+        if (!confirm(d.target + " 님 확정을 취소할까요?" + (d.mail && d.mail.status === "발송 완료" ? "\n이미 정산 메일이 발송된 사람입니다. 고친 뒤 다시 확정하면 [추가] 메일로 다시 보낼 수 있습니다." : ""))) return;
+        delete d.confirmed; if (d.mail && d.mail.status === "발송 완료") d.mail = Object.assign({}, d.mail, { status: "실패", error: "확정 취소(재발송 필요)" });
+      }
+      var r = x ? await sb.from("portal_records").update({ data: d, updated_by: me.email, updated_at: now }).eq("id", x.id).select("*") : await sb.from("portal_records").insert({ cat: "leave", menu: "annual", data: d, updated_by: me.email }).select("*");
+      if (r.error || !r.data || !r.data.length){ alert("저장하지 못했습니다: " + errMsg(r)); return; }
+      if (x) Object.assign(x, r.data[0]); else S.recs["leave.annual"].push(r.data[0]);
+      logChange("leave.annual", x ? "edit" : "add", "퇴직자 연차 정산 · " + d.target + (act === "conf" ? " · 확정" : act === "unconf" ? " · 확정 취소" : ""), b4, d);
+      toast(act === "conf" ? "확정했습니다." : act === "unconf" ? "확정을 취소했습니다." : "저장했습니다."); drawSettleMonth(c, nav); }; });
+  }
+  async function settleHomeAlert(){
+    if (!can("leave.annual", "read")) return;
+    var ym = todayStr().slice(0, 7), sd = settleSendDate(ym), t = todayStr(); if (t >= sd.pay) return;
+    var n = 0, d0 = t; while (d0 < sd.send){ d0 = addDay(d0, 1); if (isBizDay(d0)) n++; } if (n > 3) return;
+    try { await loadRecs("leave", "annual"); await loadStaff(); } catch(e){ return; }
+    var un = settleUnconfirmed(ym); if (!un.length || $("#stAlert")) return;
+    var hero = $(".home-hero"); if (!hero) return;
+    hero.insertAdjacentHTML("afterend", '<a id="stAlert" class="banner warn" style="display:block;margin:10px 0 0;text-decoration:none" href="#/c/leave/annual/month">🧾 ' + (ym.slice(5, 7) * 1) + '월 퇴직자 연차 정산 <b>미확정 ' + un.length + '명</b> — 정산 메일은 ' + md(sd.send) + '에 확정된 사람만 나갑니다. 확정하러 가기 ›</a>');
   }
   function setRow(x){ var d = x.data || {}, R = d.result || {}; return { x: x, d: d, R: R }; }
   function drawSettleList(c, nav){
@@ -3470,7 +3701,7 @@
   function mailBadge(d){ var m = d.mail, ym = String(d.retire || "").slice(0, 7);
     if (m && m.month === ym){ if (m.status === "발송 완료") return '<span class="badge good" title="' + esc(m.key || "") + '">발송 완료</span><small class="hint" style="display:block;font-size:11px">' + esc(String(m.sent_at || "").slice(0, 10)) + '</small>';
       if (m.status === "실패") return '<span class="badge danger" title="' + esc(m.error || "") + '">실패</span>'; return '<span class="badge warn">발송 대기</span><small class="hint" style="display:block;font-size:11px">' + esc(m.queued || "") + ' 등록</small>'; }
-    if (!ym) return ""; var sd = settleSendDate(ym); if (todayStr() >= sd.pay) return '<span class="badge neutral" title="급여일이 지나 자동 발송 대상이 아닙니다. 메일 설정에서 수동으로 대기열에 넣을 수 있습니다.">미발송</span>';
+    if (!ym) return ""; if (!d.confirmed) return '<a class="badge warn" href="#/c/leave/annual/month" onclick="event.stopPropagation()" title="이번 달 정산에서 확정해야 메일에 들어갑니다">미확정</a>'; var sd = settleSendDate(ym); if (todayStr() >= sd.pay) return '<span class="badge neutral" title="급여일이 지나 자동 발송 대상이 아닙니다. 메일 설정에서 수동으로 대기열에 넣을 수 있습니다.">미발송</span>';
     return '<span class="hint" style="font-size:11.5px">' + md(sd.send) + ' 예정</span>'; }
   function settleMailBody(ym, rows, extra){ var cfgX = annRecs("config")[0], m = MailCore.settleMail(ym, rows, settleSendDate(ym).pay, cfgX ? cfgX.data : {}, extra); return { subject: m.subject, text: m.text, html: m.html, emailHtml: m.emailHtml }; }
   function drawSettleMail(c, nav){
@@ -3482,7 +3713,7 @@
     var toSpec = cfg.rcpt_to || { extra: cfg.to || "" }, ccSpec = cfg.rcpt_cc || { extra: cfg.cc || "" };
     var hist = (amAll || []).filter(function(q){ return q.data.list === "queue" && q.data.kind === "annual-settle"; }).sort(function(a, b){ return String(b.created_at || "").localeCompare(String(a.created_at || "")); });
     function inMail(x, m){ var ml = x.data.mail; return ml && ml.month === m && ml.status !== "실패"; }
-    var pm = mailMonth || ym, pend = annRecs("settle").filter(function(x){ return String(x.data.retire || "").slice(0, 7) === pm && !inMail(x, pm); }), sentM = hist.some(function(q){ return q.data.month === pm; });
+    var pm = mailMonth || ym, pend = annRecs("settle").filter(function(x){ return String(x.data.retire || "").slice(0, 7) === pm && !inMail(x, pm) && x.data.confirmed; }), unconfM = annRecs("settle").filter(function(x){ return String(x.data.retire || "").slice(0, 7) === pm && !x.data.confirmed; }).length, sentM = hist.some(function(q){ return q.data.month === pm; });
     var rows = pend;
     var months = ovUniq(annRecs("settle").map(function(x){ return String(x.data.retire || "").slice(0, 7); }).concat([ym])).reverse();
     host.innerHTML = nav + '<div class="hint" style="font-size:12.5px;margin:-4px 0 12px">매월 급여일(25일, 주말·공휴일이면 직전 영업일) 기준 <b>영업일 5일 전</b>에 그달 퇴사자 정산 내역을 아래 받는 사람에게 보냅니다. 받는 사람·참조는 자동 메일 › <b>수신 주소록</b> 명단에서 고르거나 직접 입력합니다. 머리말·맺음말은 자유롭게 고칠 수 있고, 퇴직자별 내역 표는 자동으로 붙습니다.</div>' +
@@ -3497,7 +3728,7 @@
       '<h4 style="margin:18px 0 6px;font-size:13px">발송 기록</h4>' + (canAm ? (amAll ? (hist.length ? '<div class="tbl-box"><table class="rec compact" style="min-width:0"><thead><tr><th>대상 월</th><th>구분</th><th>등록일</th><th>상태</th><th>발송 시각</th><th>받는 사람</th><th>포함된 퇴직자</th></tr></thead><tbody>' +
         hist.map(function(q){ var d = q.data, st = d.status; return '<tr><td>' + esc(d.month) + '</td><td>' + esc(d.round || "") + '</td><td>' + esc(String(q.created_at || "").slice(0, 10)) + '</td><td><span class="badge ' + (st === "발송 완료" ? "good" : st === "실패" ? "danger" : "warn") + '"' + (d.error ? ' title="' + esc(d.error) + '"' : '') + '>' + esc(st) + '</span>' + (d.error ? '<small class="hint" style="display:block;font-size:11px;max-width:220px">' + esc(d.error) + '</small>' : '') + '</td><td>' + esc(d.sent_at ? String(d.sent_at).replace("T", " ").slice(0, 16) : "") + '</td><td style="font-size:12px">' + esc(d.email) + (d.cc ? '<br><span class="hint">참조 ' + esc(d.cc) + '</span>' : '') + '</td>' +
           '<td style="font-size:12.5px">' + ((d.people || []).length ? (d.people || []).map(function(p){ return esc(p.target) + ' <span class="hint">(' + esc(p.retire) + ' · ' + esc(p.final) + '일)</span>'; }).join("<br>") : '<span class="hint">0명</span>') + '</td></tr>'; }).join("") + '</tbody></table></div>' : '<p class="hint" style="font-size:12.5px">아직 정산 메일 발송 기록이 없습니다.</p>') : '<p class="hint">불러오는 중…</p>') : '<p class="hint" style="font-size:12.5px">발송 기록은 자동 메일 권한이 있어야 볼 수 있습니다. 퇴직자별 상태는 「퇴직자 연차 정산」 목록의 「정산 메일」 열에서 확인하세요.</p>') +
-      '<h4 style="margin:18px 0 6px;font-size:13px">아직 메일에 포함되지 않은 퇴직자 <select id="mcM" style="margin-left:6px">' + months.map(function(m){ return '<option' + (m === pm ? " selected" : "") + '>' + m + '</option>'; }).join("") + '</select> <span class="hint">' + rows.length + '명' + (sentM ? " · 이 달은 이미 발송 기록이 있어 [추가]로 나갑니다" : "") + '</span></h4>' +
+      '<h4 style="margin:18px 0 6px;font-size:13px">아직 메일에 포함되지 않은 퇴직자 <select id="mcM" style="margin-left:6px">' + months.map(function(m){ return '<option' + (m === pm ? " selected" : "") + '>' + m + '</option>'; }).join("") + '</select> <span class="hint">확정 ' + rows.length + '명' + (sentM ? " · 이 달은 이미 발송 기록이 있어 [추가]로 나갑니다" : "") + '</span>' + (unconfM ? ' <a class="badge warn" href="#/c/leave/annual/month">미확정 ' + unconfM + '명 — 확정해야 메일에 들어갑니다</a>' : '') + '</h4>' +
       (w && canAm && can("att.automail", "write") ? '<div style="margin:0 0 8px"><button class="btn sm" id="mcQ">지금 대기열에 넣기</button> <span class="hint" style="font-size:12px">저장된 설정 기준으로 지금 보낼 메일을 대기열에 넣습니다. 다음 자동 실행 또는 GitHub Actions › auto-mail › Run workflow 때 발송됩니다.</span></div>' : '') +
       '<div id="mcRc" style="font-size:12.5px;margin-bottom:6px"></div><div class="am-sub" id="mcS"></div><div class="mail-pv mail-html" id="mcB"></div>';
     var st = wireEditor(host, function(){ pv(); });

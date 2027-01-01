@@ -129,10 +129,12 @@ try {
   const ym = today.slice(0, 7), sd = settleSendDate(ym);
   const monthMails = queue.filter((q) => q.data.kind === "annual-settle" && q.data.month === ym);
   const inMail = (x) => x.data.mail && x.data.mail.month === ym && x.data.mail.status !== "실패";
-  const pending = ann.filter((x) => x.data.list === "settle" && String(x.data.retire || "").slice(0, 7) === ym && !inMail(x)).sort((a, b) => String(a.data.retire).localeCompare(String(b.data.retire)));
+  // 「이번 달 정산」에서 확정(data.confirmed)한 사람만 보낸다. 미확정자는 확정되면 급여일 전까지 [추가]로 나간다.
+  const unconf = ann.filter((x) => x.data.list === "settle" && String(x.data.retire || "").slice(0, 7) === ym && !x.data.confirmed).length;
+  const pending = ann.filter((x) => x.data.list === "settle" && String(x.data.retire || "").slice(0, 7) === ym && !inMail(x) && x.data.confirmed).sort((a, b) => String(a.data.retire).localeCompare(String(b.data.retire)));
   const first = !monthMails.length;
   const hasTo = acfg && (acfg.data.rcpt_to ? !MailCore.specEmpty(acfg.data.rcpt_to) : /@/.test(acfg.data.to || ""));
-  if (acfg && acfg.data.enabled && hasTo && today >= sd.send && today < sd.pay && (first || pending.length)) {
+  if (acfg && acfg.data.enabled && hasTo && today >= sd.send && today < sd.pay && (pending.length || (first && !unconf))) {
     const rows = pending, akey = "annual-settle|" + ym + "|" + (monthMails.length + 1);
     const mm = MailCore.settleMail(ym, rows, sd.pay, acfg.data, !first);
     const to = MailCore.resolve(acfg.data.rcpt_to || { extra: acfg.data.to || "" }, {}, people), cc = MailCore.resolve(acfg.data.rcpt_cc || { extra: acfg.data.cc || "" }, {}, people);
